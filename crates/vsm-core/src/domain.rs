@@ -195,6 +195,8 @@ pub struct MonitorTarget {
     pub custom_tags: Vec<String>,
     pub stock_status: StockStatus,
     pub last_stock_changed_at: Option<DateTime<Utc>>,
+    #[serde(default)]
+    pub restock_alert_enabled: bool,
     pub restock_cooldown_secs: i32,
     pub last_restock_alert_at: Option<DateTime<Utc>>,
     pub last_fault_alert_at: Option<DateTime<Utc>>,
@@ -206,6 +208,7 @@ pub struct MonitorTarget {
     pub previous_price_amount_cents: Option<i64>,
     pub lowest_price_amount_cents: Option<i64>,
     pub highest_price_amount_cents: Option<i64>,
+    #[serde(default)]
     pub price_alert_enabled: bool,
     pub target_price_cents: Option<i64>,
     pub price_cooldown_secs: i32,
@@ -244,6 +247,7 @@ impl MonitorTarget {
         self.china_optimized = user_src.china_optimized;
         self.route_types.clone_from(&user_src.route_types);
         self.custom_tags.clone_from(&user_src.custom_tags);
+        self.restock_alert_enabled = user_src.restock_alert_enabled;
         self.price_alert_enabled = user_src.price_alert_enabled;
         self.target_price_cents = user_src.target_price_cents;
         self.custom_order_url.clone_from(&user_src.custom_order_url);
@@ -464,6 +468,7 @@ pub struct UpdateTargetCmd {
     pub china_optimized: Option<bool>,
     pub route_types: Option<Vec<RouteType>>,
     pub custom_tags: Option<Vec<String>>,
+    pub restock_alert_enabled: Option<bool>,
     pub price_alert_enabled: Option<bool>,
     #[serde(default, deserialize_with = "deserialize_double_option")]
     pub target_price_cents: Option<Option<i64>>,
@@ -745,6 +750,7 @@ mod tests {
             custom_tags: vec!["priority".to_owned()],
             stock_status: StockStatus::OutOfStock,
             last_stock_changed_at: None,
+            restock_alert_enabled: false,
             restock_cooldown_secs: 1800,
             last_restock_alert_at: None,
             last_fault_alert_at: None,
@@ -756,7 +762,7 @@ mod tests {
             previous_price_amount_cents: None,
             lowest_price_amount_cents: Some(798),
             highest_price_amount_cents: Some(998),
-            price_alert_enabled: true,
+            price_alert_enabled: false,
             target_price_cents: None,
             price_cooldown_secs: 1800,
             last_price_alert_at: None,

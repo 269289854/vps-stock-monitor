@@ -35,7 +35,7 @@ import type {
   UpdateTargetCmd,
 } from '../types/api';
 import { StockStatus } from '../types/enums';
-import { formatTimestamp, isTargetAllTimeLow } from '../utils/format';
+import { formatRegionLabel, formatTimestamp, isTargetAllTimeLow } from '../utils/format';
 
 export function DashboardPage() {
   const {
@@ -222,6 +222,38 @@ export function DashboardPage() {
     notify('success', '套餐监控配置已更新');
   };
 
+  const handleQuickUpdateTarget = async (targetId: string, cmd: UpdateTargetCmd) => {
+    try {
+      const updated = await api.updateTarget(targetId, cmd);
+      setTargets((prev) =>
+        prev.map((item) =>
+          item.id === targetId
+            ? {
+                ...item,
+                ...updated,
+              }
+            : item,
+        ),
+      );
+      if (cmd.restockAlertEnabled !== undefined) {
+        notify(
+          'success',
+          `${cmd.restockAlertEnabled ? '已开启' : '已关闭'}「${updated.name}」到货通知`,
+        );
+      } else if (cmd.priceAlertEnabled !== undefined) {
+        notify(
+          'success',
+          `${cmd.priceAlertEnabled ? '已开启' : '已关闭'}「${updated.name}」降价通知`,
+        );
+      } else {
+        notify('success', '套餐监控配置已更新');
+      }
+    } catch (err) {
+      notify('error', err instanceof Error ? err.message : '更新通知配置失败');
+      throw err;
+    }
+  };
+
   const vendors = useMemo(
     () =>
       Array.from(
@@ -236,7 +268,7 @@ export function DashboardPage() {
         new Set([...groups.map((g) => g.regionCode), ...targets.map((t) => t.regionCode)]),
       )
         .filter(Boolean)
-        .sort(),
+        .sort((a, b) => formatRegionLabel(a).localeCompare(formatRegionLabel(b), 'zh-CN')),
     [groups, targets],
   );
 
@@ -280,7 +312,7 @@ export function DashboardPage() {
       if (filters.quick === 'out_of_stock' && t.stockStatus !== StockStatus.OUT_OF_STOCK) {
         return false;
       }
-      if (filters.quick === 'watched' && !t.priceAlertEnabled) {
+      if (filters.quick === 'watched' && !t.restockAlertEnabled && !t.priceAlertEnabled) {
         return false;
       }
       if (filters.quick === 'all_time_low' && !isTargetAllTimeLow(t)) {
@@ -293,6 +325,7 @@ export function DashboardPage() {
           t.externalGid,
           t.externalPid,
           t.regionCode,
+          formatRegionLabel(t.regionCode),
           ...t.specs,
           ...t.customTags,
           ...t.routeTypes,
@@ -514,6 +547,7 @@ export function DashboardPage() {
             onProbeGroup={(gid) => void handleTriggerGroupProbe(gid)}
             onEditTarget={setEditingTarget}
             onOpenHistory={setHistoryTarget}
+            onQuickUpdateTarget={handleQuickUpdateTarget}
             onNotify={notify}
           />
         ) : filteredTargets.length === 0 ? (
@@ -536,6 +570,7 @@ export function DashboardPage() {
                 allPromos={promos}
                 onEdit={setEditingTarget}
                 onOpenHistory={setHistoryTarget}
+                onQuickUpdate={handleQuickUpdateTarget}
                 onNotify={notify}
               />
             ))}

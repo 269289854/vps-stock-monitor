@@ -6,6 +6,7 @@ import {
   computePriceDelta,
   formatBillingCycle,
   formatCents,
+  formatRegionLabel,
   isTargetAllTimeLow,
 } from './format';
 import { getActivePromosForTarget, pickBestPromo } from './promos';
@@ -27,6 +28,7 @@ function makeTarget(overrides: Partial<TargetView> = {}): TargetView {
     customTags: ['priority'],
     stockStatus: StockStatus.OUT_OF_STOCK,
     lastStockChangedAt: null,
+    restockAlertEnabled: false,
     restockCooldownSecs: 1800,
     lastRestockAlertAt: null,
     lastFaultAlertAt: null,
@@ -363,5 +365,18 @@ describe('3-tier promo aggregation and formatting', () => {
         lowestPriceAmountCents: 798,
       }),
     ).toBe(true);
+  });
+
+  it('formats region codes into human-readable Chinese country/region names', () => {
+    expect(formatRegionLabel('de-fra')).toBe('德国 · 法兰克福');
+    expect(formatRegionLabel('hk-hkg')).toBe('中国香港');
+    expect(formatRegionLabel('hk')).toBe('中国香港');
+    expect(formatRegionLabel('jp-tyo')).toBe('日本 · 东京');
+    expect(formatRegionLabel('us-lax')).toBe('美国 · 洛杉矶');
+    expect(formatRegionLabel('us')).toBe('美国');
+    expect(formatRegionLabel('us-den')).toBe('美国 · DEN');
+    expect(formatRegionLabel('  ')).toBe('未知地区');
+    expect(formatRegionLabel('')).toBe('未知地区');
+    expect(formatRegionLabel('custom-dc')).toBe('custom-dc');
   });
 });

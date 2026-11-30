@@ -61,6 +61,7 @@ const SAMPLE_TARGETS: TargetView[] = [
     customTags: ['priority'],
     stockStatus: StockStatus.OUT_OF_STOCK,
     lastStockChangedAt: null,
+    restockAlertEnabled: false,
     restockCooldownSecs: 1800,
     lastRestockAlertAt: null,
     lastFaultAlertAt: null,
@@ -72,7 +73,7 @@ const SAMPLE_TARGETS: TargetView[] = [
     previousPriceAmountCents: 998,
     lowestPriceAmountCents: 798,
     highestPriceAmountCents: 1198,
-    priceAlertEnabled: true,
+    priceAlertEnabled: false,
     targetPriceCents: 800,
     priceCooldownSecs: 1800,
     lastPriceAlertAt: null,
@@ -100,6 +101,7 @@ const SAMPLE_TARGETS: TargetView[] = [
     customTags: [],
     stockStatus: StockStatus.IN_STOCK,
     lastStockChangedAt: null,
+    restockAlertEnabled: false,
     restockCooldownSecs: 1800,
     lastRestockAlertAt: null,
     lastFaultAlertAt: null,
@@ -318,6 +320,27 @@ describe('DashboardPage, FilterBar, GroupView & TargetCard', () => {
     expect(screen.getByText('CVM EPYC LACN2 X2')).toBeInTheDocument();
     expect(screen.queryByText('CVM EX HKX1')).not.toBeInTheDocument();
 
+    // Region dropdown renders human-readable Chinese labels while filtering by canonical regionCode
+    const regionSelect = screen.getByLabelText('按地区筛选') as HTMLSelectElement;
+    expect(
+      Array.from(regionSelect.options).map((opt) => ({ value: opt.value, text: opt.text })),
+    ).toEqual([
+      { value: '', text: '全部国家/地区' },
+      { value: 'us-lax', text: '美国 · 洛杉矶' },
+      { value: 'hk', text: '中国香港' },
+    ]);
+    fireEvent.change(regionSelect, { target: { value: 'us-lax' } });
+    expect(screen.getByText('CVM EPYC LACN2 X2')).toBeInTheDocument();
+    expect(screen.queryByText('CVM EX HKX1')).not.toBeInTheDocument();
+    fireEvent.change(regionSelect, { target: { value: '' } });
+
+    // Keyword search also matches Chinese country/city names
+    const searchInput = screen.getByPlaceholderText(/搜索套餐名/);
+    fireEvent.change(searchInput, { target: { value: '洛杉矶' } });
+    expect(screen.getByText('CVM EPYC LACN2 X2')).toBeInTheDocument();
+    expect(screen.queryByText('CVM EX HKX1')).not.toBeInTheDocument();
+    fireEvent.change(searchInput, { target: { value: '' } });
+
     // Reset filters and test quick filter out_of_stock
     fireEvent.click(screen.getByRole('button', { name: '重置筛选' }));
     expect(screen.getByText('CVM EX HKX1')).toBeInTheDocument();
@@ -418,6 +441,36 @@ describe('DashboardPage, FilterBar, GroupView & TargetCard', () => {
     fireEvent.click(screen.getByRole('button', { name: /刷新告警/ }));
     await waitFor(() => {
       expect(getAlertCalls()).toBe(beforeRefresh + 1);
+    });
+  });
+
+  it('toggles restockAlertEnabled and priceAlertEnabled directly from TargetCard quick switches', async () => {
+    const { fetchMock, patchCalls } = createDashboardFetchMock();
+    render(<App fetchImpl={fetchMock} />);
+
+    await waitFor(() => {
+      expect(screen.getByText('CVM EPYC LACN2 X2')).toBeInTheDocument();
+    });
+
+    const restockSwitches = screen.getAllByRole('switch', { name: '到货通知' });
+    const priceSwitches = screen.getAllByRole('switch', { name: '降价通知' });
+    expect(restockSwitches[0]).toHaveAttribute('aria-checked', 'false');
+    expect(priceSwitches[0]).toHaveAttribute('aria-checked', 'false');
+
+    fireEvent.click(restockSwitches[0]);
+    await waitFor(() => {
+      expect(patchCalls).toContainEqual({
+        id: 'tgt-356',
+        body: { restockAlertEnabled: true },
+      });
+    });
+
+    fireEvent.click(priceSwitches[0]);
+    await waitFor(() => {
+      expect(patchCalls).toContainEqual({
+        id: 'tgt-356',
+        body: { priceAlertEnabled: true },
+      });
     });
   });
 });

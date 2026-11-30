@@ -95,6 +95,7 @@ describe('Tier 3: Pairwise Cross-Feature Combinations (12 tests)', () => {
       const goodUrl = 'https://shop.example.test/buy/356';
       const okPatch = await ctx.client.patch(`/api/v1/targets/${tgt.id}`, {
         customOrderUrl: goodUrl,
+        restockAlertEnabled: true,
         ...(ctx.isLive ? { restockCooldownSecs: 0 } : {}),
       });
       assert.equal(okPatch.status, 200);
@@ -224,9 +225,10 @@ describe('Tier 3: Pairwise Cross-Feature Combinations (12 tests)', () => {
     try {
       await ctx.client.post('/api/v1/probes/trigger', {});
       tgt = (await ctx.client.get('/api/v1/targets?q=LACN2%20X2')).json.find((t) => t.externalPid === '356');
-      if (ctx.isLive) {
-        await ctx.client.patch(`/api/v1/targets/${tgt.id}`, { restockCooldownSecs: 0 });
-      }
+      await ctx.client.patch(`/api/v1/targets/${tgt.id}`, {
+        restockAlertEnabled: true,
+        ...(ctx.isLive ? { restockCooldownSecs: 0 } : {}),
+      });
       const pRes = await Promise.all([
         ctx.client.post('/api/v1/promos', { scopeType: 'vendor', vendorSlug: 'cstserver', code: 'VND10', discountLabel: '10%', enabled: true }),
         ctx.client.post('/api/v1/promos', { scopeType: 'group', groupId: tgt.groupId, code: 'GRP15', discountLabel: '15%', enabled: true }),
@@ -285,6 +287,7 @@ describe('Tier 3: Pairwise Cross-Feature Combinations (12 tests)', () => {
       await ctx.client.post('/api/v1/probes/trigger', {});
       tgt = (await ctx.client.get('/api/v1/targets?q=LACN2%20X2')).json.find((t) => t.externalPid === '356');
       await ctx.client.patch(`/api/v1/targets/${tgt.id}`, {
+        restockAlertEnabled: true,
         priceAlertEnabled: true,
         targetPriceCents: 650,
         ...(ctx.isLive ? { restockCooldownSecs: 0, priceCooldownSecs: 0 } : {}),

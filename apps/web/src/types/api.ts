@@ -89,6 +89,7 @@ export interface MonitorTarget {
   customTags: string[];
   stockStatus: StockStatus;
   lastStockChangedAt: string | null;
+  restockAlertEnabled: boolean;
   restockCooldownSecs: number;
   lastRestockAlertAt: string | null;
   lastFaultAlertAt: string | null;
@@ -133,6 +134,7 @@ export interface UpdateTargetCmd {
   chinaOptimized?: boolean;
   routeTypes?: RouteType[];
   customTags?: string[];
+  restockAlertEnabled?: boolean;
   priceAlertEnabled?: boolean;
   targetPriceCents?: number | null;
   customOrderUrl?: string | null;

@@ -498,6 +498,7 @@ export class ContractServer {
           customTags: [],
           stockStatus: 'unknown',
           lastStockChangedAt: null,
+          restockAlertEnabled: false,
           restockCooldownSecs: this.timings.restockCooldownSecs,
           lastRestockAlertAt: null,
           lastFaultAlertAt: null,
@@ -509,7 +510,7 @@ export class ContractServer {
           previousPriceAmountCents: null,
           lowestPriceAmountCents: null,
           highestPriceAmountCents: null,
-          priceAlertEnabled: true,
+          priceAlertEnabled: false,
           targetPriceCents: null,
           priceCooldownSecs: this.timings.priceCooldownSecs,
           lastPriceAlertAt: null,
@@ -1074,6 +1075,7 @@ export class ContractServer {
           customTags: [],
           stockStatus: 'unknown',
           lastStockChangedAt: null,
+          restockAlertEnabled: false,
           restockCooldownSecs: this.timings.restockCooldownSecs,
           lastRestockAlertAt: null,
           lastFaultAlertAt: null,
@@ -1085,7 +1087,7 @@ export class ContractServer {
           previousPriceAmountCents: null,
           lowestPriceAmountCents: null,
           highestPriceAmountCents: null,
-          priceAlertEnabled: true,
+          priceAlertEnabled: false,
           targetPriceCents: null,
           priceCooldownSecs: this.timings.priceCooldownSecs,
           lastPriceAlertAt: null,
@@ -1127,6 +1129,7 @@ export class ContractServer {
 
         if (fromStatus !== 'unknown') {
           const willAlert =
+            existing.restockAlertEnabled &&
             fromStatus === 'out_of_stock' &&
             toStatus === 'in_stock' &&
             (!existing.lastRestockAlertAt ||
@@ -1146,7 +1149,7 @@ export class ContractServer {
           });
         }
 
-        if (fromStatus === 'out_of_stock' && toStatus === 'in_stock') {
+        if (existing.restockAlertEnabled && fromStatus === 'out_of_stock' && toStatus === 'in_stock') {
           const lastAlertMs = existing.lastRestockAlertAt ? new Date(existing.lastRestockAlertAt).getTime() : 0;
           if (!lastAlertMs || nowMs - lastAlertMs >= existing.restockCooldownSecs * 1000) {
             nextTarget.lastRestockAlertAt = now;
@@ -1606,6 +1609,7 @@ export class ContractServer {
             if (body.customTags !== undefined) {
               updated.customTags = Array.isArray(body.customTags) ? body.customTags.map(String) : [];
             }
+            if (body.restockAlertEnabled !== undefined) updated.restockAlertEnabled = Boolean(body.restockAlertEnabled);
             if (body.priceAlertEnabled !== undefined) updated.priceAlertEnabled = Boolean(body.priceAlertEnabled);
             if (body.targetPriceCents !== undefined) {
               if (body.targetPriceCents !== null && (!Number.isInteger(body.targetPriceCents) || body.targetPriceCents < 0)) {

@@ -322,11 +322,20 @@ async fn pipeline_hot_path_performs_zero_pg_writes_and_buffers_in_write_behind()
         .ok_or("pid 356 missing in hot store")?;
     assert_eq!(pid356.stock_status, StockStatus::OutOfStock);
     assert_eq!(pid356.price_amount_cents, Some(798));
+    assert!(!pid356.restock_alert_enabled);
+    assert!(!pid356.price_alert_enabled);
 
     // 2. Second probe with identical SHA-256 hits fast path -> Unchanged + Heartbeat + 0 PG writes!
     let outcome2 = pipeline.execute("cstserver", "33").await?;
     assert_eq!(outcome2, GroupProbeOutcome::Unchanged);
     assert_eq!(group_writes.load(Ordering::SeqCst), 0);
+
+    // Enable restock alert on pid=356 before restock simulation.
+    let mut armed_pid356 = pid356.clone();
+    armed_pid356.restock_alert_enabled = true;
+    write_behind
+        .patch_target_user_fields_hot(&armed_pid356)
+        .await?;
 
     // 3. Restock simulation -> OutOfStock -> InStock emits StockChanged(should_alert=true) immediately.
     Mock::given(method("POST"))

@@ -262,19 +262,27 @@ describe('Tier 1: Core Happy-Path Functionality (52 tests across F1..F10)', () =
     await adminClient.patch(`/api/v1/targets/${pid356Target.id}`, { customOrderUrl: null });
   });
 
-  it('T1-F4-03: PATCH configures priceAlertEnabled, targetPriceCents, and cooldowns', async () => {
+  it('T1-F4-03: PATCH configures restockAlertEnabled, priceAlertEnabled, targetPriceCents, and cooldowns (default false)', async () => {
+    assert.equal(pid356Target.restockAlertEnabled, false);
+    assert.equal(pid356Target.priceAlertEnabled, false);
     const patch = await adminClient.patch(`/api/v1/targets/${pid356Target.id}`, {
+      restockAlertEnabled: true,
       priceAlertEnabled: true,
       targetPriceCents: 650,
       restockCooldownSecs: 1800,
       priceCooldownSecs: 1800,
     });
     assert.equal(patch.status, 200);
+    assert.equal(patch.json.restockAlertEnabled, true);
     assert.equal(patch.json.priceAlertEnabled, true);
     assert.equal(patch.json.targetPriceCents, 650);
     assert.equal(patch.json.restockCooldownSecs, 1800);
     assert.equal(patch.json.priceCooldownSecs, 1800);
-    await adminClient.patch(`/api/v1/targets/${pid356Target.id}`, { targetPriceCents: null });
+    await adminClient.patch(`/api/v1/targets/${pid356Target.id}`, {
+      restockAlertEnabled: false,
+      priceAlertEnabled: false,
+      targetPriceCents: null,
+    });
   });
 
   it('T1-F4-04: PATCH toggles enabled=false and reflects immediately in listing', async () => {
@@ -591,9 +599,10 @@ describe('Tier 1: Core Happy-Path Functionality (52 tests across F1..F10)', () =
     try {
       await subCtx.client.post('/api/v1/probes/trigger', {});
       tgt = (await subCtx.client.get('/api/v1/targets?q=LACN2%20X2')).json.find((t) => t.externalPid === '356');
-      if (subCtx.isLive) {
-        await subCtx.client.patch(`/api/v1/targets/${tgt.id}`, { restockCooldownSecs: 0 });
-      }
+      await subCtx.client.patch(`/api/v1/targets/${tgt.id}`, {
+        restockAlertEnabled: true,
+        ...(subCtx.isLive ? { restockCooldownSecs: 0 } : {}),
+      });
       const pRes = await subCtx.client.post('/api/v1/promos', {
         scopeType: 'target',
         targetId: tgt.id,

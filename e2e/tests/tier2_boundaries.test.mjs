@@ -517,9 +517,10 @@ describe('Tier 2: Boundary, Corner & Security Edge Cases (52 tests across F1..F1
     try {
       await subCtx.client.post('/api/v1/probes/trigger', {});
       tgt = (await subCtx.client.get('/api/v1/targets?q=LACN2%20X2')).json.find((t) => t.externalPid === '356');
-      if (subCtx.isLive) {
-        await subCtx.client.patch(`/api/v1/targets/${tgt.id}`, { restockCooldownSecs: 0 });
-      }
+      await subCtx.client.patch(`/api/v1/targets/${tgt.id}`, {
+        restockAlertEnabled: true,
+        ...(subCtx.isLive ? { restockCooldownSecs: 0 } : {}),
+      });
       await subCtx.client.put('/api/v1/settings/smtp', {
         enabled: true,
         host: '127.0.0.1',
@@ -712,9 +713,10 @@ describe('Tier 2: Boundary, Corner & Security Edge Cases (52 tests across F1..F1
     try {
       await subCtx.client.post('/api/v1/probes/trigger', {});
       tgt = (await subCtx.client.get('/api/v1/targets?q=LACN2%20X2')).json.find((t) => t.externalPid === '356');
-      if (subCtx.isLive) {
-        await subCtx.client.patch(`/api/v1/targets/${tgt.id}`, { restockCooldownSecs: 0 });
-      }
+      await subCtx.client.patch(`/api/v1/targets/${tgt.id}`, {
+        restockAlertEnabled: true,
+        ...(subCtx.isLive ? { restockCooldownSecs: 0 } : {}),
+      });
       await subCtx.client.put('/api/v1/settings/smtp', {
         enabled: true,
         host: '127.0.0.1',

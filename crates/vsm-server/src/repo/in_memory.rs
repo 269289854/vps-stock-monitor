@@ -323,6 +323,7 @@ impl TargetRepository for InMemoryRepositoryStore {
             custom_tags: Vec::new(),
             stock_status: StockStatus::Unknown,
             last_stock_changed_at: None,
+            restock_alert_enabled: false,
             restock_cooldown_secs: cmd
                 .restock_cooldown_secs
                 .unwrap_or(DEFAULT_RESTOCK_COOLDOWN_SECS)
@@ -337,7 +338,7 @@ impl TargetRepository for InMemoryRepositoryStore {
             previous_price_amount_cents: None,
             lowest_price_amount_cents: None,
             highest_price_amount_cents: None,
-            price_alert_enabled: true,
+            price_alert_enabled: false,
             target_price_cents: None,
             price_cooldown_secs: cmd
                 .price_cooldown_secs
@@ -411,6 +412,9 @@ impl TargetRepository for InMemoryRepositoryStore {
         }
         if let Some(custom_tags) = normalized.custom_tags {
             existing.custom_tags = custom_tags;
+        }
+        if let Some(restock_alert_enabled) = normalized.restock_alert_enabled {
+            existing.restock_alert_enabled = restock_alert_enabled;
         }
         if let Some(price_alert_enabled) = normalized.price_alert_enabled {
             existing.price_alert_enabled = price_alert_enabled;

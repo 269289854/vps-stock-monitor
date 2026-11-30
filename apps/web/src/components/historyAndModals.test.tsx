@@ -22,6 +22,7 @@ const TARGET: TargetView = {
   customTags: [],
   stockStatus: StockStatus.OUT_OF_STOCK,
   lastStockChangedAt: null,
+  restockAlertEnabled: false,
   restockCooldownSecs: 1800,
   lastRestockAlertAt: null,
   lastFaultAlertAt: null,

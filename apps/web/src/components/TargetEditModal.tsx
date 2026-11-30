@@ -3,6 +3,7 @@ import React, { useState } from 'react';
 import { ROUTE_TYPE_OPTIONS } from '../constants/routes';
 import type { TargetView, UpdateTargetCmd } from '../types/api';
 import type { RouteType } from '../types/enums';
+import { formatRegionLabel } from '../utils/format';
 import { validateSafeHttpUrl } from '../utils/url';
 
 export interface TargetEditModalProps {
@@ -16,6 +17,7 @@ export function TargetEditModal({ target, onClose, onSave }: TargetEditModalProp
   const [chinaOptimized, setChinaOptimized] = useState(target.chinaOptimized);
   const [routeTypes, setRouteTypes] = useState<RouteType[]>(target.routeTypes);
   const [customTagsInput, setCustomTagsInput] = useState(target.customTags.join(', '));
+  const [restockAlertEnabled, setRestockAlertEnabled] = useState(target.restockAlertEnabled);
   const [priceAlertEnabled, setPriceAlertEnabled] = useState(target.priceAlertEnabled);
   const [targetPriceUsd, setTargetPriceUsd] = useState(
     target.targetPriceCents !== null ? (target.targetPriceCents / 100).toFixed(2) : '',
@@ -71,6 +73,7 @@ export function TargetEditModal({ target, onClose, onSave }: TargetEditModalProp
       chinaOptimized,
       routeTypes,
       customTags,
+      restockAlertEnabled,
       priceAlertEnabled,
       targetPriceCents: parsedTargetPriceCents,
       customOrderUrl: normalizedCustomUrl,
@@ -136,6 +139,7 @@ export function TargetEditModal({ target, onClose, onSave }: TargetEditModalProp
                 placeholder="us-lax / hk / jp"
                 className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white focus:border-emerald-500 focus:outline-none"
               />
+              <p className="text-[11px] text-slate-400">页面显示：{formatRegionLabel(regionCode)}</p>
             </label>
 
             <label className="block space-y-1 text-xs">
@@ -187,11 +191,20 @@ export function TargetEditModal({ target, onClose, onSave }: TargetEditModalProp
             <label className="inline-flex cursor-pointer items-center gap-2 text-xs text-slate-200">
               <input
                 type="checkbox"
+                checked={restockAlertEnabled}
+                onChange={(e) => setRestockAlertEnabled(e.target.checked)}
+                className="h-4 w-4 rounded border-slate-600 bg-slate-950 text-emerald-500"
+              />
+              开启到货通知邮件
+            </label>
+            <label className="inline-flex cursor-pointer items-center gap-2 text-xs text-slate-200">
+              <input
+                type="checkbox"
                 checked={priceAlertEnabled}
                 onChange={(e) => setPriceAlertEnabled(e.target.checked)}
                 className="h-4 w-4 rounded border-slate-600 bg-slate-950 text-emerald-500"
               />
-              开启降价告警邮件
+              开启降价通知邮件
             </label>
           </div>
 

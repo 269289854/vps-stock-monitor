@@ -28,6 +28,7 @@ use super::{
 };
 
 const MIGRATION_0001_SQL: &str = include_str!("../../../../migrations/0001_init.sql");
+const MIGRATION_0002_SQL: &str = include_str!("../../../../migrations/0002_alert_defaults.sql");
 
 #[derive(Debug)]
 struct EmbeddedMigrations;
@@ -40,13 +41,22 @@ impl sqlx::migrate::MigrationSource<'static> for EmbeddedMigrations {
         Result<Vec<sqlx::migrate::Migration>, sqlx::error::BoxDynError>,
     > {
         Box::pin(async move {
-            Ok(vec![sqlx::migrate::Migration::new(
-                1,
-                std::borrow::Cow::Borrowed("init"),
-                sqlx::migrate::MigrationType::Simple,
-                std::borrow::Cow::Borrowed(MIGRATION_0001_SQL),
-                false,
-            )])
+            Ok(vec![
+                sqlx::migrate::Migration::new(
+                    1,
+                    std::borrow::Cow::Borrowed("init"),
+                    sqlx::migrate::MigrationType::Simple,
+                    std::borrow::Cow::Borrowed(MIGRATION_0001_SQL),
+                    false,
+                ),
+                sqlx::migrate::Migration::new(
+                    2,
+                    std::borrow::Cow::Borrowed("alert_defaults"),
+                    sqlx::migrate::MigrationType::Simple,
+                    std::borrow::Cow::Borrowed(MIGRATION_0002_SQL),
+                    false,
+                ),
+            ])
         })
     }
 }
@@ -303,6 +313,7 @@ async fn flush_targets_tx(
     let mut custom_tags_json = Vec::with_capacity(targets.len());
     let mut stock_statuses = Vec::with_capacity(targets.len());
     let mut last_stock_changed_at = Vec::with_capacity(targets.len());
+    let mut restock_alert_enabled = Vec::with_capacity(targets.len());
     let mut restock_cooldown_secs = Vec::with_capacity(targets.len());
     let mut last_restock_alert_at = Vec::with_capacity(targets.len());
     let mut last_fault_alert_at = Vec::with_capacity(targets.len());
@@ -350,6 +361,7 @@ async fn flush_targets_tx(
         );
         stock_statuses.push(t.stock_status.as_str());
         last_stock_changed_at.push(t.last_stock_changed_at);
+        restock_alert_enabled.push(t.restock_alert_enabled);
         restock_cooldown_secs.push(t.restock_cooldown_secs.max(0));
         last_restock_alert_at.push(t.last_restock_alert_at);
         last_fault_alert_at.push(t.last_fault_alert_at);
@@ -378,7 +390,7 @@ async fn flush_targets_tx(
         INSERT INTO monitor_targets (
             id, group_id, vendor_slug, external_gid, external_pid, name, specs, enabled,
             region_code, china_optimized, route_types, custom_tags,
-            stock_status, last_stock_changed_at, restock_cooldown_secs,
+            stock_status, last_stock_changed_at, restock_alert_enabled, restock_cooldown_secs,
             last_restock_alert_at, last_fault_alert_at, consecutive_failures,
             price_amount_cents, price_currency, billing_cycle, price_display,
             previous_price_amount_cents, lowest_price_amount_cents, highest_price_amount_cents,
@@ -391,7 +403,7 @@ async fn flush_targets_tx(
             u.region_code, u.china_optimized,
             ARRAY(SELECT jsonb_array_elements_text(u.route_types_json::jsonb)),
             ARRAY(SELECT jsonb_array_elements_text(u.custom_tags_json::jsonb)),
-            u.stock_status, u.last_stock_changed_at, u.restock_cooldown_secs,
+            u.stock_status, u.last_stock_changed_at, u.restock_alert_enabled, u.restock_cooldown_secs,
             u.last_restock_alert_at, u.last_fault_alert_at, u.consecutive_failures,
             u.price_amount_cents, u.price_currency, u.billing_cycle, u.price_display,
             u.previous_price_amount_cents, u.lowest_price_amount_cents, u.highest_price_amount_cents,
@@ -400,16 +412,16 @@ async fn flush_targets_tx(
         FROM UNNEST(
             $1::uuid[], $2::uuid[], $3::text[], $4::text[], $5::text[], $6::text[], $7::text[], $8::bool[],
             $9::text[], $10::bool[], $11::text[], $12::text[],
-            $13::text[], $14::timestamptz[], $15::int4[],
-            $16::timestamptz[], $17::timestamptz[], $18::int4[],
-            $19::int8[], $20::text[], $21::text[], $22::text[],
-            $23::int8[], $24::int8[], $25::int8[],
-            $26::bool[], $27::int8[], $28::int4[], $29::timestamptz[],
-            $30::text[], $31::text[], $32::text[], $33::timestamptz[], $34::timestamptz[], $35::timestamptz[]
+            $13::text[], $14::timestamptz[], $15::bool[], $16::int4[],
+            $17::timestamptz[], $18::timestamptz[], $19::int4[],
+            $20::int8[], $21::text[], $22::text[], $23::text[],
+            $24::int8[], $25::int8[], $26::int8[],
+            $27::bool[], $28::int8[], $29::int4[], $30::timestamptz[],
+            $31::text[], $32::text[], $33::text[], $34::timestamptz[], $35::timestamptz[], $36::timestamptz[]
         ) AS u(
             id, group_id, vendor_slug, external_gid, external_pid, name, specs_json, enabled,
             region_code, china_optimized, route_types_json, custom_tags_json,
-            stock_status, last_stock_changed_at, restock_cooldown_secs,
+            stock_status, last_stock_changed_at, restock_alert_enabled, restock_cooldown_secs,
             last_restock_alert_at, last_fault_alert_at, consecutive_failures,
             price_amount_cents, price_currency, billing_cycle, price_display,
             previous_price_amount_cents, lowest_price_amount_cents, highest_price_amount_cents,
@@ -454,6 +466,7 @@ async fn flush_targets_tx(
     .bind(&custom_tags_json)
     .bind(&stock_statuses)
     .bind(&last_stock_changed_at)
+    .bind(&restock_alert_enabled)
     .bind(&restock_cooldown_secs)
     .bind(&last_restock_alert_at)
     .bind(&last_fault_alert_at)
@@ -838,7 +851,7 @@ impl TargetRepository for PgRepositoryStore {
             r#"
             SELECT id, group_id, vendor_slug, external_gid, external_pid, name, specs, enabled,
                    region_code, china_optimized, route_types, custom_tags,
-                   stock_status, last_stock_changed_at, restock_cooldown_secs,
+                   stock_status, last_stock_changed_at, restock_alert_enabled, restock_cooldown_secs,
                    last_restock_alert_at, last_fault_alert_at, consecutive_failures,
                    price_amount_cents, price_currency, billing_cycle, price_display,
                    previous_price_amount_cents, lowest_price_amount_cents, highest_price_amount_cents,
@@ -920,7 +933,7 @@ impl TargetRepository for PgRepositoryStore {
             r#"
             SELECT id, group_id, vendor_slug, external_gid, external_pid, name, specs, enabled,
                    region_code, china_optimized, route_types, custom_tags,
-                   stock_status, last_stock_changed_at, restock_cooldown_secs,
+                   stock_status, last_stock_changed_at, restock_alert_enabled, restock_cooldown_secs,
                    last_restock_alert_at, last_fault_alert_at, consecutive_failures,
                    price_amount_cents, price_currency, billing_cycle, price_display,
                    previous_price_amount_cents, lowest_price_amount_cents, highest_price_amount_cents,
@@ -943,7 +956,7 @@ impl TargetRepository for PgRepositoryStore {
             r#"
             SELECT id, group_id, vendor_slug, external_gid, external_pid, name, specs, enabled,
                    region_code, china_optimized, route_types, custom_tags,
-                   stock_status, last_stock_changed_at, restock_cooldown_secs,
+                   stock_status, last_stock_changed_at, restock_alert_enabled, restock_cooldown_secs,
                    last_restock_alert_at, last_fault_alert_at, consecutive_failures,
                    price_amount_cents, price_currency, billing_cycle, price_display,
                    previous_price_amount_cents, lowest_price_amount_cents, highest_price_amount_cents,
@@ -987,7 +1000,7 @@ impl TargetRepository for PgRepositoryStore {
                 updated_at = NOW()
             RETURNING id, group_id, vendor_slug, external_gid, external_pid, name, specs, enabled,
                       region_code, china_optimized, route_types, custom_tags,
-                      stock_status, last_stock_changed_at, restock_cooldown_secs,
+                      stock_status, last_stock_changed_at, restock_alert_enabled, restock_cooldown_secs,
                       last_restock_alert_at, last_fault_alert_at, consecutive_failures,
                       price_amount_cents, price_currency, billing_cycle, price_display,
                       previous_price_amount_cents, lowest_price_amount_cents, highest_price_amount_cents,
@@ -1114,11 +1127,12 @@ impl TargetRepository for PgRepositoryStore {
                 restock_cooldown_secs = COALESCE($12, restock_cooldown_secs),
                 price_cooldown_secs = COALESCE($13, price_cooldown_secs),
                 store_url = COALESCE($14, store_url),
+                restock_alert_enabled = COALESCE($15, restock_alert_enabled),
                 updated_at = NOW()
             WHERE id = $1
             RETURNING id, group_id, vendor_slug, external_gid, external_pid, name, specs, enabled,
                       region_code, china_optimized, route_types, custom_tags,
-                      stock_status, last_stock_changed_at, restock_cooldown_secs,
+                      stock_status, last_stock_changed_at, restock_alert_enabled, restock_cooldown_secs,
                       last_restock_alert_at, last_fault_alert_at, consecutive_failures,
                       price_amount_cents, price_currency, billing_cycle, price_display,
                       previous_price_amount_cents, lowest_price_amount_cents, highest_price_amount_cents,
@@ -1140,6 +1154,7 @@ impl TargetRepository for PgRepositoryStore {
         .bind(normalized.restock_cooldown_secs)
         .bind(normalized.price_cooldown_secs)
         .bind(normalized.store_url)
+        .bind(normalized.restock_alert_enabled)
         .fetch_optional(&self.pool)
         .await
         .map_err(map_pg_err)?
@@ -1702,6 +1717,9 @@ fn parse_target_row(row: &PgRow) -> Result<MonitorTarget, CoreError> {
         last_stock_changed_at: row
             .try_get("last_stock_changed_at")
             .map_err(|e| col_err("last_stock_changed_at", e))?,
+        restock_alert_enabled: row
+            .try_get("restock_alert_enabled")
+            .map_err(|e| col_err("restock_alert_enabled", e))?,
         restock_cooldown_secs: row
             .try_get("restock_cooldown_secs")
             .map_err(|e| col_err("restock_cooldown_secs", e))?,

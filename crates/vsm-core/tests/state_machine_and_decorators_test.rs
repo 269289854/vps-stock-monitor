@@ -43,8 +43,10 @@ fn state_machine_cold_start_and_restock_cooldown_and_price_drop() -> TestResult 
     let group_id = Uuid::new_v4();
     let t0 = Utc::now();
 
-    // 1. Cold start Unknown -> OutOfStock: silent init + initial price_history, zero alerts.
+    // 1. Cold start Unknown -> OutOfStock: default alert toggles are false, silent init + initial price_history, zero alerts.
     let unknown = sample_target(group_id, StockStatus::Unknown, None);
+    assert!(!unknown.restock_alert_enabled);
+    assert!(!unknown.price_alert_enabled);
     let out1 =
         StateTransitionEngine::evaluate(&unknown, &sample_parsed(StockStatus::OutOfStock, 798), t0);
     assert_eq!(out1.next_target.stock_status, StockStatus::OutOfStock);
@@ -63,13 +65,39 @@ fn state_machine_cold_start_and_restock_cooldown_and_price_drop() -> TestResult 
         TransitionAction::EmitRestockAlert { .. } | TransitionAction::EmitPriceDropAlert { .. }
     )));
 
+    // 1b. With default false flags, restock & price drop still record events/history without emitting alerts.
+    let suppressed_restock = StateTransitionEngine::evaluate(
+        &out1.next_target,
+        &sample_parsed(StockStatus::InStock, 699),
+        t0 + ChronoDuration::seconds(30),
+    );
+    assert_eq!(
+        suppressed_restock.next_target.stock_status,
+        StockStatus::InStock
+    );
+    assert_eq!(suppressed_restock.next_target.price_amount_cents, Some(699));
+    assert!(suppressed_restock
+        .actions
+        .iter()
+        .any(|a| matches!(a, TransitionAction::AppendStockEvent(_))));
+    assert!(suppressed_restock
+        .actions
+        .iter()
+        .any(|a| matches!(a, TransitionAction::AppendPriceHistory(_))));
+    assert!(!suppressed_restock.actions.iter().any(|a| matches!(
+        a,
+        TransitionAction::EmitRestockAlert { .. } | TransitionAction::EmitPriceDropAlert { .. }
+    )));
+
+    // Enable both alert toggles for restock & price-drop alert tests below.
+    let mut armed_oos = out1.next_target;
+    armed_oos.restock_alert_enabled = true;
+    armed_oos.price_alert_enabled = true;
+
     // 2. OutOfStock -> InStock: emits restock alert once, suppresses within 1800s cooldown.
     let t1 = t0 + ChronoDuration::seconds(60);
-    let out2 = StateTransitionEngine::evaluate(
-        &out1.next_target,
-        &sample_parsed(StockStatus::InStock, 798),
-        t1,
-    );
+    let out2 =
+        StateTransitionEngine::evaluate(&armed_oos, &sample_parsed(StockStatus::InStock, 798), t1);
     assert!(out2
         .actions
         .iter()

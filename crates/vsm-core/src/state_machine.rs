@@ -95,6 +95,7 @@ impl StateTransitionEngine {
 
             if prev.stock_status == StockStatus::OutOfStock
                 && observed.stock_status == StockStatus::InStock
+                && prev.restock_alert_enabled
             {
                 let cooldown_secs = i64::from(prev.restock_cooldown_secs.max(0));
                 let cooldown_elapsed = prev

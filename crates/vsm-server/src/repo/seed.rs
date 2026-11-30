@@ -568,6 +568,8 @@ mod tests {
             "https://cstserver.com/cart.php?a=add&pid=356&mode=console"
         );
         assert_eq!(lacn2_x2.store_url, CSTSERVER_STORE_URL);
+        assert!(!lacn2_x2.restock_alert_enabled);
+        assert!(!lacn2_x2.price_alert_enabled);
 
         // Simulate user edits on target 356
         store
@@ -575,6 +577,8 @@ mod tests {
                 lacn2_x2.id,
                 UpdateTargetCmd {
                     custom_tags: Some(vec!["priority".to_owned(), "cn2".to_owned()]),
+                    restock_alert_enabled: Some(true),
+                    price_alert_enabled: Some(true),
                     target_price_cents: Some(Some(699)),
                     custom_order_url: Some(Some("https://example.com/custom-cart".to_owned())),
                     ..UpdateTargetCmd::default()
@@ -600,6 +604,8 @@ mod tests {
 
         let reloaded = store.get_target_by_id(lacn2_x2.id).await.unwrap().unwrap();
         assert_eq!(reloaded.custom_tags, vec!["priority", "cn2"]);
+        assert!(reloaded.restock_alert_enabled);
+        assert!(reloaded.price_alert_enabled);
         assert_eq!(reloaded.target_price_cents, Some(699));
         assert_eq!(
             reloaded.custom_order_url.as_deref(),

@@ -3,6 +3,7 @@ import { ROUTE_TYPE_OPTIONS } from '../constants/routes';
 import type { MonitorGroup } from '../types/api';
 import type { RouteType, StockStatus } from '../types/enums';
 import { StockStatus as StockStatusEnum } from '../types/enums';
+import { formatRegionLabel } from '../utils/format';
 
 export type QuickFilterMode = 'all' | 'out_of_stock' | 'watched' | 'all_time_low';
 export type ViewMode = 'group' | 'card';
@@ -73,7 +74,7 @@ export function FilterBar({
             [
               { id: 'all', label: '全部套餐' },
               { id: 'out_of_stock', label: '仅缺货重点盯防' },
-              { id: 'watched', label: '已开启降价关注' },
+              { id: 'watched', label: '已开启通知' },
               { id: 'all_time_low', label: '当前史低' },
             ] as const
           ).map((item) => {
@@ -184,10 +185,10 @@ export function FilterBar({
           onChange={(e) => patch({ regionCode: e.target.value })}
           className="rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-xs text-slate-100 focus:border-emerald-500 focus:outline-none"
         >
-          <option value="">全部地区</option>
+          <option value="">全部国家/地区</option>
           {regions.map((region) => (
             <option key={region} value={region}>
-              {region}
+              {formatRegionLabel(region)}
             </option>
           ))}
         </select>

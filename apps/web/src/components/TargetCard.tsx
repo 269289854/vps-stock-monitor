@@ -1,5 +1,6 @@
 import {
   Bell,
+  BellOff,
   Copy,
   Edit3,
   ExternalLink,
@@ -10,12 +11,14 @@ import {
   TrendingDown,
   TrendingUp,
 } from 'lucide-react';
-import type { AggregatedPromo, PromoCode, TargetView } from '../types/api';
+import { useState } from 'react';
+import type { AggregatedPromo, PromoCode, TargetView, UpdateTargetCmd } from '../types/api';
 import { copyTextToClipboard } from '../utils/clipboard';
 import {
   computePriceDelta,
   formatBillingCycle,
   formatCents,
+  formatRegionLabel,
   formatTimestamp,
   getRouteTypeLabel,
   getStockStatusMeta,
@@ -30,6 +33,7 @@ export interface TargetCardProps {
   allPromos?: readonly PromoCode[];
   onEdit: (target: TargetView) => void;
   onOpenHistory: (target: TargetView) => void;
+  onQuickUpdate?: (targetId: string, cmd: UpdateTargetCmd) => Promise<void>;
   onNotify: (variant: 'success' | 'error' | 'info', message: string) => void;
 }
 
@@ -39,8 +43,10 @@ export function TargetCard({
   allPromos,
   onEdit,
   onOpenHistory,
+  onQuickUpdate,
   onNotify,
 }: TargetCardProps) {
+  const [busyToggle, setBusyToggle] = useState<'restock' | 'price' | null>(null);
   const stockMeta = getStockStatusMeta(target.stockStatus);
   const priceDelta = computePriceDelta(
     target.priceAmountCents,
@@ -83,6 +89,24 @@ export function TargetCard({
     }
   };
 
+  const handleToggleAlert = async (kind: 'restock' | 'price') => {
+    if (!onQuickUpdate || busyToggle !== null) {
+      return;
+    }
+    setBusyToggle(kind);
+    try {
+      if (kind === 'restock') {
+        await onQuickUpdate(target.id, { restockAlertEnabled: !target.restockAlertEnabled });
+      } else {
+        await onQuickUpdate(target.id, { priceAlertEnabled: !target.priceAlertEnabled });
+      }
+    } catch {
+      // Error toast is handled by DashboardPage
+    } finally {
+      setBusyToggle(null);
+    }
+  };
+
   return (
     <article
       data-testid={`target-card-${target.id}`}
@@ -114,10 +138,10 @@ export function TargetCard({
             </h3>
             {groupName ? (
               <p className="truncate text-xs text-slate-400" title={groupName}>
-                {groupName} · {target.regionCode}
+                {groupName} · {formatRegionLabel(target.regionCode)}
               </p>
             ) : (
-              <p className="text-xs text-slate-400">{target.regionCode}</p>
+              <p className="text-xs text-slate-400">{formatRegionLabel(target.regionCode)}</p>
             )}
           </div>
 
@@ -169,22 +193,62 @@ export function TargetCard({
                 最低 {formatCents(target.lowestPriceAmountCents, target.priceCurrency)}
               </span>
             ) : null}
-            {target.priceAlertEnabled ? (
-              <span
-                title={
-                  target.targetPriceCents !== null
-                    ? `降价关注目标: ${formatCents(target.targetPriceCents, target.priceCurrency)}`
-                    : '已开启降价关注'
-                }
-                className="inline-flex items-center gap-1 rounded bg-sky-500/15 px-1.5 py-0.5 text-sky-300"
-              >
-                <Bell className="h-3 w-3" />
-                {target.targetPriceCents !== null
-                  ? `≤${formatCents(target.targetPriceCents, target.priceCurrency)}`
-                  : '关注'}
-              </span>
-            ) : null}
           </div>
+        </div>
+
+        {/* Quick Notification Toggles (Card-level opt-in) */}
+        <div className="grid grid-cols-2 gap-2" aria-label="邮件通知快捷配置">
+          <button
+            type="button"
+            role="switch"
+            aria-checked={target.restockAlertEnabled}
+            aria-label="到货通知"
+            disabled={!onQuickUpdate || busyToggle !== null}
+            onClick={() => void handleToggleAlert('restock')}
+            className={`inline-flex items-center justify-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-medium transition disabled:cursor-wait disabled:opacity-60 ${
+              target.restockAlertEnabled
+                ? 'border-emerald-500/50 bg-emerald-500/15 text-emerald-200 hover:bg-emerald-500/25'
+                : 'border-slate-800 bg-slate-950/70 text-slate-400 hover:border-slate-700 hover:text-slate-200'
+            }`}
+          >
+            {target.restockAlertEnabled ? (
+              <Bell className="h-3.5 w-3.5 text-emerald-400" />
+            ) : (
+              <BellOff className="h-3.5 w-3.5 text-slate-500" />
+            )}
+            <span>到货通知：{target.restockAlertEnabled ? '开' : '关'}</span>
+          </button>
+
+          <button
+            type="button"
+            role="switch"
+            aria-checked={target.priceAlertEnabled}
+            aria-label="降价通知"
+            disabled={!onQuickUpdate || busyToggle !== null}
+            onClick={() => void handleToggleAlert('price')}
+            title={
+              target.targetPriceCents !== null
+                ? `目标阈值: ≤${formatCents(target.targetPriceCents, target.priceCurrency)}`
+                : '低于上次价格时触发邮件提醒'
+            }
+            className={`inline-flex items-center justify-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-medium transition disabled:cursor-wait disabled:opacity-60 ${
+              target.priceAlertEnabled
+                ? 'border-sky-500/50 bg-sky-500/15 text-sky-200 hover:bg-sky-500/25'
+                : 'border-slate-800 bg-slate-950/70 text-slate-400 hover:border-slate-700 hover:text-slate-200'
+            }`}
+          >
+            {target.priceAlertEnabled ? (
+              <Bell className="h-3.5 w-3.5 text-sky-400" />
+            ) : (
+              <BellOff className="h-3.5 w-3.5 text-slate-500" />
+            )}
+            <span>
+              降价通知：{target.priceAlertEnabled ? '开' : '关'}
+              {target.priceAlertEnabled && target.targetPriceCents !== null
+                ? ` ≤${formatCents(target.targetPriceCents, target.priceCurrency)}`
+                : ''}
+            </span>
+          </button>
         </div>
 
         {/* Specs */}

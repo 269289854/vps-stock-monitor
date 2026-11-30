@@ -1,7 +1,7 @@
 import { AlertTriangle, CheckCircle2, RefreshCw } from 'lucide-react';
-import type { MonitorGroup, PromoCode, TargetView } from '../types/api';
+import type { MonitorGroup, PromoCode, TargetView, UpdateTargetCmd } from '../types/api';
 import { StockStatus } from '../types/enums';
-import { formatTimestamp, getRouteTypeLabel } from '../utils/format';
+import { formatRegionLabel, formatTimestamp, getRouteTypeLabel } from '../utils/format';
 import { TargetCard } from './TargetCard';
 
 export interface GroupViewProps {
@@ -12,6 +12,7 @@ export interface GroupViewProps {
   onProbeGroup: (groupId: string) => void;
   onEditTarget: (target: TargetView) => void;
   onOpenHistory: (target: TargetView) => void;
+  onQuickUpdateTarget?: (targetId: string, cmd: UpdateTargetCmd) => Promise<void>;
   onNotify: (variant: 'success' | 'error' | 'info', message: string) => void;
 }
 
@@ -23,6 +24,7 @@ export function GroupView({
   onProbeGroup,
   onEditTarget,
   onOpenHistory,
+  onQuickUpdateTarget,
   onNotify,
 }: GroupViewProps) {
   const targetsByGroup = new Map<string, TargetView[]>();
@@ -81,7 +83,7 @@ export function GroupView({
                   </h2>
                   {group ? (
                     <span className="rounded bg-slate-800 px-2 py-0.5 font-mono text-[11px] text-slate-300">
-                      {group.vendorSlug} · gid={group.externalGid} · {group.regionCode}
+                      {group.vendorSlug} · gid={group.externalGid} · {formatRegionLabel(group.regionCode)}
                     </span>
                   ) : null}
                   {group?.chinaOptimized ? (
@@ -158,6 +160,7 @@ export function GroupView({
                   allPromos={allPromos}
                   onEdit={onEditTarget}
                   onOpenHistory={onOpenHistory}
+                  onQuickUpdate={onQuickUpdateTarget}
                   onNotify={onNotify}
                 />
               ))}

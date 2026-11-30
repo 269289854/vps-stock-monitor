@@ -561,6 +561,30 @@ async fn write_behind_pipeline_and_observer_dispatch_hot_restock_and_price_drop_
         .await?
         .is_empty());
 
+    // Opt in pid 356 (restock + price alerts) and pid 357 (price alert) after cold-start creation.
+    let mut hot_356_opt_in = write_behind
+        .list_targets_hot(&TargetFilterQuery::default())
+        .await?
+        .into_iter()
+        .find(|t| t.external_pid == "356")
+        .ok_or("missing hot pid 356 for opt-in")?;
+    hot_356_opt_in.restock_alert_enabled = true;
+    hot_356_opt_in.price_alert_enabled = true;
+    write_behind
+        .patch_target_user_fields_hot(&hot_356_opt_in)
+        .await?;
+
+    let mut hot_357_opt_in = write_behind
+        .list_targets_hot(&TargetFilterQuery::default())
+        .await?
+        .into_iter()
+        .find(|t| t.external_pid == "357")
+        .ok_or("missing hot pid 357 for opt-in")?;
+    hot_357_opt_in.price_alert_enabled = true;
+    write_behind
+        .patch_target_user_fields_hot(&hot_357_opt_in)
+        .await?;
+
     // 2. Second probe: pid 356 restocks AND drops from $7.98 to $5.98.
     Mock::given(method("POST"))
         .and(path("/store.php"))

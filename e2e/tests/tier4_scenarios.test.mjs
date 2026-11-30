@@ -125,9 +125,10 @@ describe('Tier 4: Real-World Multi-Step Application Scenarios (5 scenarios)', ()
     try {
       await ctx.client.post('/api/v1/probes/trigger', {});
       tgt = (await ctx.client.get('/api/v1/targets?q=LACN2%20X2')).json.find((t) => t.externalPid === '356');
-      if (ctx.isLive) {
-        await ctx.client.patch(`/api/v1/targets/${tgt.id}`, { restockCooldownSecs: 0 });
-      }
+      await ctx.client.patch(`/api/v1/targets/${tgt.id}`, {
+        restockAlertEnabled: true,
+        ...(ctx.isLive ? { restockCooldownSecs: 0 } : {}),
+      });
 
       const promoRes = await Promise.all([
         ctx.client.post('/api/v1/promos', {
