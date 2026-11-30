@@ -1,0 +1,11 @@
+{
+  "name": "vps-stock-monitor",
+  "private": true,
+  "version": "0.1.0",
+  "scripts": {
+    "web:dev": "pnpm --dir apps/web run dev",
+    "web:typecheck": "pnpm --dir apps/web run typecheck",
+    "web:test": "pnpm --dir apps/web run test -- --run",
+    "web:build": "pnpm --dir apps/web run build"
+  }
+}
