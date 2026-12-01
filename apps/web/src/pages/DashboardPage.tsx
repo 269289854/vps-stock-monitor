@@ -13,9 +13,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useAuth } from '../auth/AuthProvider';
 import { AlertsPanel } from '../components/AlertsPanel';
 import {
-  type DashboardFilters,
   FilterBar,
-  INITIAL_FILTERS,
   type ViewMode,
 } from '../components/FilterBar';
 import { GroupView } from '../components/GroupView';
@@ -35,7 +33,14 @@ import type {
   UpdateTargetCmd,
 } from '../types/api';
 import { StockStatus } from '../types/enums';
-import { formatRegionLabel, formatTimestamp, isTargetAllTimeLow } from '../utils/format';
+import {
+  applyFilterChange,
+  computeFilterFacets,
+  type DashboardFilters,
+  filterTargets,
+  INITIAL_FILTERS,
+} from '../utils/filters';
+import { formatTimestamp, isTargetAllTimeLow } from '../utils/format';
 
 export function DashboardPage() {
   const {
@@ -254,91 +259,27 @@ export function DashboardPage() {
     }
   };
 
-  const vendors = useMemo(
-    () =>
-      Array.from(
-        new Set([...groups.map((g) => g.vendorSlug), ...targets.map((t) => t.vendorSlug)]),
-      ).sort(),
-    [groups, targets],
-  );
-
-  const regions = useMemo(
-    () =>
-      Array.from(
-        new Set([...groups.map((g) => g.regionCode), ...targets.map((t) => t.regionCode)]),
-      )
-        .filter(Boolean)
-        .sort((a, b) => formatRegionLabel(a).localeCompare(formatRegionLabel(b), 'zh-CN')),
-    [groups, targets],
-  );
-
-  const tags = useMemo(
-    () =>
-      Array.from(new Set(targets.flatMap((t) => t.customTags)))
-        .filter(Boolean)
-        .sort(),
-    [targets],
-  );
-
   const groupNameMap = useMemo(
     () => new Map(groups.map((g) => [g.id, g.name])),
     [groups],
   );
 
-  const filteredTargets = useMemo(() => {
-    const keyword = filters.q.trim().toLowerCase();
-    return targets.filter((t) => {
-      if (filters.vendorSlug && t.vendorSlug !== filters.vendorSlug) {
-        return false;
-      }
-      if (filters.groupId && t.groupId !== filters.groupId) {
-        return false;
-      }
-      if (filters.regionCode && t.regionCode !== filters.regionCode) {
-        return false;
-      }
-      if (filters.routeType && !t.routeTypes.includes(filters.routeType)) {
-        return false;
-      }
-      if (filters.chinaOptimized && !t.chinaOptimized) {
-        return false;
-      }
-      if (filters.stockStatus && t.stockStatus !== filters.stockStatus) {
-        return false;
-      }
-      if (filters.tag && !t.customTags.includes(filters.tag)) {
-        return false;
-      }
-      if (filters.quick === 'out_of_stock' && t.stockStatus !== StockStatus.OUT_OF_STOCK) {
-        return false;
-      }
-      if (filters.quick === 'watched' && !t.restockAlertEnabled && !t.priceAlertEnabled) {
-        return false;
-      }
-      if (filters.quick === 'all_time_low' && !isTargetAllTimeLow(t)) {
-        return false;
-      }
-      if (keyword) {
-        const haystack = [
-          t.name,
-          t.vendorSlug,
-          t.externalGid,
-          t.externalPid,
-          t.regionCode,
-          formatRegionLabel(t.regionCode),
-          ...t.specs,
-          ...t.customTags,
-          ...t.routeTypes,
-        ]
-          .join(' ')
-          .toLowerCase();
-        if (!haystack.includes(keyword)) {
-          return false;
-        }
-      }
-      return true;
-    });
-  }, [filters, targets]);
+  const filteredTargets = useMemo(
+    () => filterTargets(targets, filters),
+    [targets, filters],
+  );
+
+  const filterFacets = useMemo(
+    () => computeFilterFacets(targets, groups, filters),
+    [targets, groups, filters],
+  );
+
+  const handleFilterChange = useCallback(
+    <K extends keyof DashboardFilters>(key: K, value: DashboardFilters[K]) => {
+      setFilters((prev) => applyFilterChange(prev, key, value, targets));
+    },
+    [targets],
+  );
 
   const stats = useMemo(() => {
     const inStock = targets.filter((t) => t.stockStatus === StockStatus.IN_STOCK).length;
@@ -521,14 +462,11 @@ export function DashboardPage() {
 
         <FilterBar
           filters={filters}
-          onChange={setFilters}
+          onFilterChange={handleFilterChange}
           onReset={() => setFilters(INITIAL_FILTERS)}
           viewMode={viewMode}
           onViewModeChange={setViewMode}
-          vendors={vendors}
-          groups={groups}
-          regions={regions}
-          tags={tags}
+          facets={filterFacets}
           totalCount={targets.length}
           filteredCount={filteredTargets.length}
         />

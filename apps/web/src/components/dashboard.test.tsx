@@ -315,20 +315,47 @@ describe('DashboardPage, FilterBar, GroupView & TargetCard', () => {
     expect(screen.getByText('CVM EPYC LACN2 X2')).toBeInTheDocument();
     expect(screen.getByText('CVM EX HKX1')).toBeInTheDocument();
 
-    // Filter by routeType = cn2_gia
-    fireEvent.change(screen.getByLabelText('按线路筛选'), { target: { value: 'cn2_gia' } });
+    // Route dropdown only shows routes present in data with counts (no unused enums like SoftBank/IIJ)
+    const routeSelect = screen.getByLabelText('按线路筛选') as HTMLSelectElement;
+    expect(
+      Array.from(routeSelect.options).map((opt) => ({ value: opt.value, text: opt.text })),
+    ).toEqual([
+      { value: '', text: '全部线路' },
+      { value: 'cn2_gia', text: 'CN2 GIA (1)' },
+      { value: 'bgp_direct', text: 'BGP Direct (1)' },
+    ]);
+
+    // Filter by routeType = cn2_gia -> narrows regions & groups dynamically
+    fireEvent.change(routeSelect, { target: { value: 'cn2_gia' } });
     expect(screen.getByText('CVM EPYC LACN2 X2')).toBeInTheDocument();
     expect(screen.queryByText('CVM EX HKX1')).not.toBeInTheDocument();
 
-    // Region dropdown renders human-readable Chinese labels while filtering by canonical regionCode
     const regionSelect = screen.getByLabelText('按地区筛选') as HTMLSelectElement;
     expect(
       Array.from(regionSelect.options).map((opt) => ({ value: opt.value, text: opt.text })),
     ).toEqual([
       { value: '', text: '全部国家/地区' },
-      { value: 'us-lax', text: '美国 · 洛杉矶' },
-      { value: 'hk', text: '中国香港' },
+      { value: 'us-lax', text: '美国 · 洛杉矶 (1)' },
     ]);
+
+    const groupSelect = screen.getByLabelText('按分组筛选') as HTMLSelectElement;
+    expect(
+      Array.from(groupSelect.options).map((opt) => ({ value: opt.value, text: opt.text })),
+    ).toEqual([
+      { value: '', text: '全部分组' },
+      { value: 'grp-33', text: 'LA CN2 EPYC (gid=33) (1)' },
+    ]);
+
+    // Clearing routeType restores both regions with Chinese labels and counts
+    fireEvent.change(routeSelect, { target: { value: '' } });
+    expect(
+      Array.from(regionSelect.options).map((opt) => ({ value: opt.value, text: opt.text })),
+    ).toEqual([
+      { value: '', text: '全部国家/地区' },
+      { value: 'us-lax', text: '美国 · 洛杉矶 (1)' },
+      { value: 'hk', text: '中国香港 (1)' },
+    ]);
+
     fireEvent.change(regionSelect, { target: { value: 'us-lax' } });
     expect(screen.getByText('CVM EPYC LACN2 X2')).toBeInTheDocument();
     expect(screen.queryByText('CVM EX HKX1')).not.toBeInTheDocument();
@@ -344,7 +371,7 @@ describe('DashboardPage, FilterBar, GroupView & TargetCard', () => {
     // Reset filters and test quick filter out_of_stock
     fireEvent.click(screen.getByRole('button', { name: '重置筛选' }));
     expect(screen.getByText('CVM EX HKX1')).toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: '仅缺货重点盯防' }));
+    fireEvent.click(screen.getByRole('button', { name: /仅缺货重点盯防/ }));
     expect(screen.queryByText('CVM EX HKX1')).not.toBeInTheDocument();
   });
 
@@ -472,5 +499,65 @@ describe('DashboardPage, FilterBar, GroupView & TargetCard', () => {
         body: { priceAlertEnabled: true },
       });
     });
+  });
+
+  it('supports bidirectional faceted filter linkage, dropdown order, conflict cleanup, and static global KPIs', async () => {
+    const { fetchMock } = createDashboardFetchMock();
+    render(<App fetchImpl={fetchMock} />);
+
+    await waitFor(() => {
+      expect(screen.getByTestId('group-view')).toBeInTheDocument();
+    });
+
+    const filterSection = screen.getByLabelText('多维筛选栏');
+    const selectLabels = Array.from(filterSection.querySelectorAll('select')).map((el) =>
+      el.getAttribute('aria-label'),
+    );
+    expect(selectLabels).toEqual([
+      '按厂商筛选',
+      '按地区筛选',
+      '按分组筛选',
+      '按线路筛选',
+      '按库存状态筛选',
+      '按自定义标签筛选',
+    ]);
+
+    const regionSelect = screen.getByLabelText('按地区筛选') as HTMLSelectElement;
+    const groupSelect = screen.getByLabelText('按分组筛选') as HTMLSelectElement;
+    const stockSelect = screen.getByLabelText('按库存状态筛选') as HTMLSelectElement;
+
+    // Selecting a specific group must NOT lock the region dropdown
+    fireEvent.change(groupSelect, { target: { value: 'grp-19' } });
+    expect(screen.getByText('CVM EX HKX1')).toBeInTheDocument();
+    expect(screen.queryByText('CVM EPYC LACN2 X2')).not.toBeInTheDocument();
+    expect(Array.from(regionSelect.options).map((opt) => opt.value)).toEqual(['', 'us-lax', 'hk']);
+
+    // Switching region directly to US auto-clears grp-19 instead of getting stuck at 0 results
+    fireEvent.change(regionSelect, { target: { value: 'us-lax' } });
+    expect(groupSelect.value).toBe('');
+    expect(screen.getByText('CVM EPYC LACN2 X2')).toBeInTheDocument();
+    expect(screen.queryByText('CVM EX HKX1')).not.toBeInTheDocument();
+
+    // Global KPI strip remains unaffected while filters are active
+    const kpiSection = screen.getByLabelText('监控概览');
+    expect(kpiSection).toHaveTextContent('监控套餐总数2');
+    expect(kpiSection).toHaveTextContent('当前有货1');
+    expect(kpiSection).toHaveTextContent('缺货盯防1');
+
+    // Mutual exclusion: stockStatus=in_stock <-> quick=out_of_stock
+    fireEvent.click(screen.getByRole('button', { name: '重置筛选' }));
+    fireEvent.change(stockSelect, { target: { value: StockStatus.IN_STOCK } });
+    expect(screen.getByText('CVM EX HKX1')).toBeInTheDocument();
+
+    const oosQuickBtn = screen.getByRole('button', { name: /仅缺货重点盯防/ });
+    expect(oosQuickBtn).toHaveTextContent('仅缺货重点盯防 (1)');
+    fireEvent.click(oosQuickBtn);
+    expect(stockSelect.value).toBe('');
+    expect(screen.getByText('CVM EPYC LACN2 X2')).toBeInTheDocument();
+    expect(screen.queryByText('CVM EX HKX1')).not.toBeInTheDocument();
+
+    fireEvent.change(stockSelect, { target: { value: StockStatus.IN_STOCK } });
+    expect(oosQuickBtn).toHaveAttribute('aria-pressed', 'false');
+    expect(screen.getByText('CVM EX HKX1')).toBeInTheDocument();
   });
 });
