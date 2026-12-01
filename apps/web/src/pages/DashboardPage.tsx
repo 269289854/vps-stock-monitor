@@ -527,6 +527,7 @@ export function DashboardPage() {
       {historyTarget ? (
         <TargetHistoryDrawer
           target={historyTarget}
+          allPromos={promos}
           api={api}
           onClose={() => setHistoryTarget(null)}
         />

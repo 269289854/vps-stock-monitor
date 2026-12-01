@@ -7,7 +7,10 @@ pub mod seed;
 
 use std::sync::Arc;
 
-use vsm_core::domain::{CreatePromoCmd, PromoScopeType, UpdatePromoCmd, UpdateTargetCmd};
+use vsm_core::domain::{
+    default_promo_discount_label, validate_promo_discount, CreatePromoCmd, PromoScopeType,
+    UpdatePromoCmd, UpdateTargetCmd,
+};
 use vsm_core::error::CoreError;
 use vsm_core::traits::{
     AuditLogRepository, GroupRepository, PriceHistoryRepository, PromoRepository,
@@ -112,11 +115,17 @@ pub fn validate_create_promo_cmd(cmd: &CreatePromoCmd) -> Result<CreatePromoCmd,
         ));
     }
 
+    validate_promo_discount(normalized.discount_type, normalized.discount_value)?;
+
     normalized.discount_label = normalized.discount_label.trim().to_owned();
     if normalized.discount_label.is_empty() {
-        return Err(CoreError::InvalidInput(
-            "discountLabel cannot be empty".to_owned(),
-        ));
+        if let (Some(dt), Some(dv)) = (normalized.discount_type, normalized.discount_value) {
+            normalized.discount_label = default_promo_discount_label(dt, dv);
+        } else {
+            return Err(CoreError::InvalidInput(
+                "discountLabel cannot be empty".to_owned(),
+            ));
+        }
     }
 
     normalized.vendor_slug = normalized
@@ -183,14 +192,30 @@ pub fn validate_update_promo_cmd(cmd: &UpdatePromoCmd) -> Result<UpdatePromoCmd,
         normalized.code = Some(trimmed.to_owned());
     }
 
+    if normalized.discount_type.is_some() != normalized.discount_value.is_some() {
+        return Err(CoreError::InvalidInput(
+            "discountType and discountValue must be updated together".to_owned(),
+        ));
+    }
+    if let (Some(dt), Some(dv)) = (normalized.discount_type, normalized.discount_value) {
+        validate_promo_discount(dt, dv)?;
+    }
+
     if let Some(ref label) = normalized.discount_label {
         let trimmed = label.trim();
         if trimmed.is_empty() {
-            return Err(CoreError::InvalidInput(
-                "discountLabel cannot be empty".to_owned(),
-            ));
+            if let (Some(Some(dt)), Some(Some(dv))) =
+                (normalized.discount_type, normalized.discount_value)
+            {
+                normalized.discount_label = Some(default_promo_discount_label(dt, dv));
+            } else {
+                return Err(CoreError::InvalidInput(
+                    "discountLabel cannot be empty".to_owned(),
+                ));
+            }
+        } else {
+            normalized.discount_label = Some(trimmed.to_owned());
         }
-        normalized.discount_label = Some(trimmed.to_owned());
     }
 
     if let Some(Some(ref notes)) = normalized.notes {

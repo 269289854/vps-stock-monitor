@@ -3,6 +3,7 @@ import type {
   ErrorCode,
   MonitorEventKind,
   NotificationChannelType,
+  PromoDiscountType,
   PromoScopeType,
   RouteType,
   StockStatus,
@@ -70,6 +71,8 @@ export interface AggregatedPromo {
   scopeType: PromoScopeType;
   code: string;
   discountLabel: string;
+  discountType?: PromoDiscountType | null;
+  discountValue?: number | null;
   notes: string | null;
   expiresAt: string | null;
 }
@@ -127,6 +130,20 @@ export interface TargetFilterQuery {
   stockStatus?: StockStatus | '';
   tag?: string;
   q?: string;
+  offset?: number;
+  limit?: number;
+}
+
+export interface GroupFilterQuery {
+  vendorSlug?: string;
+  q?: string;
+  offset?: number;
+  limit?: number;
+}
+
+export interface PaginatedResult<T> {
+  items: T[];
+  total: number;
 }
 
 export interface UpdateTargetCmd {
@@ -174,6 +191,8 @@ export interface PromoCode {
   targetId: string | null;
   code: string;
   discountLabel: string;
+  discountType?: PromoDiscountType | null;
+  discountValue?: number | null;
   notes: string | null;
   expiresAt: string | null;
   enabled: boolean;
@@ -188,6 +207,8 @@ export interface CreatePromoCmd {
   targetId?: string | null;
   code: string;
   discountLabel: string;
+  discountType?: PromoDiscountType | null;
+  discountValue?: number | null;
   notes?: string | null;
   expiresAt?: string | null;
   enabled: boolean;
@@ -196,6 +217,8 @@ export interface CreatePromoCmd {
 export interface UpdatePromoCmd {
   code?: string;
   discountLabel?: string;
+  discountType?: PromoDiscountType | null;
+  discountValue?: number | null;
   notes?: string | null;
   expiresAt?: string | null;
   enabled?: boolean;

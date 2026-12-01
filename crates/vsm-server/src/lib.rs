@@ -96,6 +96,7 @@ async fn strip_blank_request_id(mut req: Request<Body>, next: Next) -> Response 
 /// Builds the full Axum router with `AppState`, CORS, `x-request-id` propagation, and tracing.
 pub fn build_router_with_state(state: AppState) -> Router {
     let request_id_header = HeaderName::from_static(HEADER_REQUEST_ID);
+    let total_count_header = HeaderName::from_static("x-total-count");
     let cors = CorsLayer::new()
         .allow_origin(Any)
         .allow_methods([
@@ -107,7 +108,7 @@ pub fn build_router_with_state(state: AppState) -> Router {
             Method::OPTIONS,
         ])
         .allow_headers([AUTHORIZATION, CONTENT_TYPE, request_id_header.clone()])
-        .expose_headers([request_id_header.clone()]);
+        .expose_headers([request_id_header.clone(), total_count_header]);
 
     api::router(state)
         .layer(PropagateRequestIdLayer::new(request_id_header.clone()))

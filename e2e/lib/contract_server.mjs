@@ -645,6 +645,8 @@ export class ContractServer {
           scopeType: promo.scopeType,
           code: promo.code,
           discountLabel: promo.discountLabel,
+          discountType: promo.discountType ?? null,
+          discountValue: promo.discountValue ?? null,
           notes: promo.notes,
           expiresAt: promo.expiresAt,
         });
@@ -1425,11 +1427,12 @@ export class ContractServer {
     };
   }
 
-  #sendJson(res, status, payload, reqId) {
+  #sendJson(res, status, payload, reqId, extraHeaders = {}) {
     res.writeHead(status, {
       'content-type': 'application/json; charset=utf-8',
       'x-request-id': reqId,
       'cache-control': 'no-store',
+      ...extraHeaders,
     });
     res.end(JSON.stringify(payload));
   }
@@ -1528,8 +1531,31 @@ export class ContractServer {
 
         if (path === '/api/v1/groups') {
           if (method !== 'GET') return this.#sendError(res, 405, 'INVALID_INPUT', 'method not allowed', reqId);
-          const groups = this.#getAllMergedGroups();
-          return this.#sendJson(res, 200, groups, reqId);
+          let groups = this.#getAllMergedGroups();
+          const vendorSlug = url.searchParams.get('vendorSlug') ?? url.searchParams.get('vendor_slug');
+          if (vendorSlug && vendorSlug.trim()) {
+            groups = groups.filter((g) => g.vendorSlug === vendorSlug.trim());
+          }
+          const q = url.searchParams.get('q');
+          if (q && q.trim()) {
+            const needle = q.trim().toLowerCase();
+            groups = groups.filter(
+              (g) =>
+                g.name.toLowerCase().includes(needle) ||
+                g.externalGid.toLowerCase().includes(needle) ||
+                g.regionCode.toLowerCase().includes(needle) ||
+                g.vendorSlug.toLowerCase().includes(needle),
+            );
+          }
+          const total = groups.length;
+          const rawOffset = url.searchParams.get('offset');
+          const rawLimit = url.searchParams.get('limit');
+          if (rawOffset !== null || rawLimit !== null) {
+            const start = Math.max(0, Math.min(total, Number.parseInt(rawOffset || '0', 10) || 0));
+            const lim = rawLimit !== null ? Math.max(1, Math.min(200, Number.parseInt(rawLimit, 10) || 20)) : total - start;
+            groups = groups.slice(start, start + lim);
+          }
+          return this.#sendJson(res, 200, groups, reqId, { 'x-total-count': String(total) });
         }
 
         if (path === '/api/v1/targets') {
@@ -1543,6 +1569,8 @@ export class ContractServer {
           const stockStatus = qp('stockStatus', 'stock_status');
           const tag = url.searchParams.get('tag');
           const q = url.searchParams.get('q');
+          const rawOffset = url.searchParams.get('offset');
+          const rawLimit = url.searchParams.get('limit');
 
           if (groupId && !UUID_RE.test(groupId)) {
             return this.#sendError(res, 400, 'INVALID_INPUT', 'invalid groupId UUID', reqId);
@@ -1571,8 +1599,17 @@ export class ContractServer {
               (t) =>
                 t.name.toLowerCase().includes(needle) ||
                 t.externalPid.toLowerCase().includes(needle) ||
+                t.externalGid.toLowerCase().includes(needle) ||
+                t.regionCode.toLowerCase().includes(needle) ||
                 t.specs.some((s) => s.toLowerCase().includes(needle)),
             );
+          }
+
+          const total = results.length;
+          if (rawOffset !== null || rawLimit !== null) {
+            const start = Math.max(0, Math.min(total, Number.parseInt(rawOffset || '0', 10) || 0));
+            const lim = rawLimit !== null ? Math.max(1, Math.min(200, Number.parseInt(rawLimit, 10) || 20)) : total - start;
+            results = results.slice(start, start + lim);
           }
 
           return this.#sendJson(
@@ -1580,6 +1617,7 @@ export class ContractServer {
             200,
             results.map((t) => this.#toTargetView(t)),
             reqId,
+            { 'x-total-count': String(total) },
           );
         }
 
@@ -1739,6 +1777,26 @@ export class ContractServer {
               return this.#sendError(res, 404, 'NOT_FOUND', 'referenced targetId not found', reqId);
             }
 
+            const discountType = body.discountType ?? null;
+            const discountValue = body.discountValue ?? null;
+            if ((discountType === null) !== (discountValue === null)) {
+              return this.#sendError(res, 400, 'INVALID_INPUT', 'discountType and discountValue must match', reqId);
+            }
+            if (discountType === 'rate' && (discountValue < 100 || discountValue > 9900)) {
+              return this.#sendError(res, 400, 'INVALID_INPUT', 'invalid rate discountValue', reqId);
+            }
+            if (discountType === 'fixed_amount' && discountValue <= 0) {
+              return this.#sendError(res, 400, 'INVALID_INPUT', 'invalid fixed_amount discountValue', reqId);
+            }
+            let discountLabel = String(body.discountLabel || '').trim();
+            if (!discountLabel) {
+              if (discountType === 'rate') {
+                discountLabel = `${Number((discountValue / 1000).toFixed(3))}折`;
+              } else if (discountType === 'fixed_amount') {
+                discountLabel = `立减 $${(discountValue / 100).toFixed(2)}`;
+              }
+            }
+
             const now = nowIso();
             const promo = {
               id: crypto.randomUUID(),
@@ -1747,7 +1805,9 @@ export class ContractServer {
               groupId,
               targetId,
               code,
-              discountLabel: String(body.discountLabel || ''),
+              discountLabel,
+              discountType,
+              discountValue,
               notes: body.notes ?? null,
               expiresAt: body.expiresAt ?? null,
               enabled: body.enabled !== undefined ? Boolean(body.enabled) : true,
@@ -1775,7 +1835,18 @@ export class ContractServer {
               if (!code) return this.#sendError(res, 400, 'INVALID_INPUT', 'promo code cannot be blank', reqId);
               updated.code = code;
             }
-            if (body.discountLabel !== undefined) updated.discountLabel = String(body.discountLabel);
+            if (body.discountType !== undefined) updated.discountType = body.discountType;
+            if (body.discountValue !== undefined) updated.discountValue = body.discountValue;
+            if (body.discountLabel !== undefined) {
+              const lbl = String(body.discountLabel).trim();
+              if (!lbl && updated.discountType === 'rate' && updated.discountValue != null) {
+                updated.discountLabel = `${Number((updated.discountValue / 1000).toFixed(3))}折`;
+              } else if (!lbl && updated.discountType === 'fixed_amount' && updated.discountValue != null) {
+                updated.discountLabel = `立减 $${(updated.discountValue / 100).toFixed(2)}`;
+              } else {
+                updated.discountLabel = String(body.discountLabel);
+              }
+            }
             if (body.notes !== undefined) updated.notes = body.notes;
             if (body.expiresAt !== undefined) updated.expiresAt = body.expiresAt;
             if (body.enabled !== undefined) updated.enabled = Boolean(body.enabled);

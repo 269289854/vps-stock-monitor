@@ -609,6 +609,8 @@ impl PromoRepository for InMemoryRepositoryStore {
             target_id: normalized.target_id,
             code: normalized.code,
             discount_label: normalized.discount_label,
+            discount_type: normalized.discount_type,
+            discount_value: normalized.discount_value,
             notes: normalized.notes,
             expires_at: normalized.expires_at,
             enabled: normalized.enabled,
@@ -633,6 +635,12 @@ impl PromoRepository for InMemoryRepositoryStore {
         }
         if let Some(label) = normalized.discount_label {
             existing.discount_label = label;
+        }
+        if let Some(discount_type) = normalized.discount_type {
+            existing.discount_type = discount_type;
+        }
+        if let Some(discount_value) = normalized.discount_value {
+            existing.discount_value = discount_value;
         }
         if let Some(notes) = normalized.notes {
             existing.notes = notes;

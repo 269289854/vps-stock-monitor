@@ -12,9 +12,9 @@ use vsm_core::constants::{DEFAULT_PRICE_COOLDOWN_SECS, DEFAULT_RESTOCK_COOLDOWN_
 use vsm_core::domain::{
     AggregatedPromo, AuditLogEntry, CreatePromoCmd, GroupHeartbeatUpdate, MonitorGroup,
     MonitorTarget, NewAuditLogEntry, NewPriceHistoryEntry, NewStockEvent, NotificationChannelType,
-    NotificationSettingsRecord, PriceHistoryEntry, PromoCode, PromoScopeType, RouteType,
-    StockEvent, StockStatus, TargetFilterQuery, UpdatePromoCmd, UpdateTargetCmd, UpsertGroupCmd,
-    UpsertTargetCmd, UpsertUserCmd, UserRecord,
+    NotificationSettingsRecord, PriceHistoryEntry, PromoCode, PromoDiscountType, PromoScopeType,
+    RouteType, StockEvent, StockStatus, TargetFilterQuery, UpdatePromoCmd, UpdateTargetCmd,
+    UpsertGroupCmd, UpsertTargetCmd, UpsertUserCmd, UserRecord,
 };
 use vsm_core::error::CoreError;
 use vsm_core::traits::{
@@ -29,6 +29,7 @@ use super::{
 
 const MIGRATION_0001_SQL: &str = include_str!("../../../../migrations/0001_init.sql");
 const MIGRATION_0002_SQL: &str = include_str!("../../../../migrations/0002_alert_defaults.sql");
+const MIGRATION_0003_SQL: &str = include_str!("../../../../migrations/0003_promo_discounts.sql");
 
 #[derive(Debug)]
 struct EmbeddedMigrations;
@@ -54,6 +55,13 @@ impl sqlx::migrate::MigrationSource<'static> for EmbeddedMigrations {
                     std::borrow::Cow::Borrowed("alert_defaults"),
                     sqlx::migrate::MigrationType::Simple,
                     std::borrow::Cow::Borrowed(MIGRATION_0002_SQL),
+                    false,
+                ),
+                sqlx::migrate::Migration::new(
+                    3,
+                    std::borrow::Cow::Borrowed("promo_discounts"),
+                    sqlx::migrate::MigrationType::Simple,
+                    std::borrow::Cow::Borrowed(MIGRATION_0003_SQL),
                     false,
                 ),
             ])
@@ -1273,7 +1281,8 @@ impl PromoRepository for PgRepositoryStore {
         let rows = sqlx::query(
             r#"
             SELECT id, scope_type, vendor_slug, group_id, target_id, code,
-                   discount_label, notes, expires_at, enabled, created_at, updated_at
+                   discount_label, discount_type, discount_value,
+                   notes, expires_at, enabled, created_at, updated_at
             FROM promo_codes
             ORDER BY created_at DESC
             "#,
@@ -1294,7 +1303,8 @@ impl PromoRepository for PgRepositoryStore {
         let rows = sqlx::query(
             r#"
             SELECT id, scope_type, vendor_slug, group_id, target_id, code,
-                   discount_label, notes, expires_at, enabled, created_at, updated_at
+                   discount_label, discount_type, discount_value,
+                   notes, expires_at, enabled, created_at, updated_at
             FROM promo_codes
             WHERE enabled = TRUE
               AND (expires_at IS NULL OR expires_at > $4)
@@ -1333,11 +1343,13 @@ impl PromoRepository for PgRepositoryStore {
             r#"
             INSERT INTO promo_codes (
                 id, scope_type, vendor_slug, group_id, target_id,
-                code, discount_label, notes, expires_at, enabled
+                code, discount_label, discount_type, discount_value,
+                notes, expires_at, enabled
             )
-            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
             RETURNING id, scope_type, vendor_slug, group_id, target_id, code,
-                      discount_label, notes, expires_at, enabled, created_at, updated_at
+                      discount_label, discount_type, discount_value,
+                      notes, expires_at, enabled, created_at, updated_at
             "#,
         )
         .bind(Uuid::new_v4())
@@ -1347,6 +1359,8 @@ impl PromoRepository for PgRepositoryStore {
         .bind(normalized.target_id)
         .bind(&normalized.code)
         .bind(&normalized.discount_label)
+        .bind(normalized.discount_type.map(|dt| dt.as_str().to_owned()))
+        .bind(normalized.discount_value)
         .bind(&normalized.notes)
         .bind(normalized.expires_at)
         .bind(normalized.enabled)
@@ -1359,6 +1373,14 @@ impl PromoRepository for PgRepositoryStore {
 
     async fn update_promo(&self, id: Uuid, cmd: UpdatePromoCmd) -> Result<PromoCode, CoreError> {
         let normalized = validate_update_promo_cmd(&cmd)?;
+        let (update_dt, dt_val) = match normalized.discount_type {
+            Some(v) => (true, v.map(|dt| dt.as_str().to_owned())),
+            None => (false, None),
+        };
+        let (update_dv, dv_val) = match normalized.discount_value {
+            Some(v) => (true, v),
+            None => (false, None),
+        };
         let (update_notes, notes_val) = match normalized.notes {
             Some(v) => (true, v),
             None => (false, None),
@@ -1376,10 +1398,13 @@ impl PromoRepository for PgRepositoryStore {
                 notes = CASE WHEN $4 THEN $5 ELSE notes END,
                 expires_at = CASE WHEN $6 THEN $7 ELSE expires_at END,
                 enabled = COALESCE($8, enabled),
+                discount_type = CASE WHEN $9 THEN $10 ELSE discount_type END,
+                discount_value = CASE WHEN $11 THEN $12 ELSE discount_value END,
                 updated_at = NOW()
             WHERE id = $1
             RETURNING id, scope_type, vendor_slug, group_id, target_id, code,
-                      discount_label, notes, expires_at, enabled, created_at, updated_at
+                      discount_label, discount_type, discount_value,
+                      notes, expires_at, enabled, created_at, updated_at
             "#,
         )
         .bind(id)
@@ -1390,6 +1415,10 @@ impl PromoRepository for PgRepositoryStore {
         .bind(update_expires)
         .bind(expires_val)
         .bind(normalized.enabled)
+        .bind(update_dt)
+        .bind(dt_val)
+        .bind(update_dv)
+        .bind(dv_val)
         .fetch_optional(&self.pool)
         .await
         .map_err(map_pg_err)?
@@ -1835,6 +1864,13 @@ fn parse_promo_row(row: &PgRow) -> Result<PromoCode, CoreError> {
     let scope_raw: String = row
         .try_get("scope_type")
         .map_err(|e| col_err("scope_type", e))?;
+    let discount_type_raw: Option<String> = row
+        .try_get("discount_type")
+        .map_err(|e| col_err("discount_type", e))?;
+    let discount_type = discount_type_raw
+        .as_deref()
+        .map(str::parse::<PromoDiscountType>)
+        .transpose()?;
     Ok(PromoCode {
         id: row.try_get("id").map_err(|e| col_err("id", e))?,
         scope_type: scope_raw.parse::<PromoScopeType>()?,
@@ -1851,6 +1887,10 @@ fn parse_promo_row(row: &PgRow) -> Result<PromoCode, CoreError> {
         discount_label: row
             .try_get("discount_label")
             .map_err(|e| col_err("discount_label", e))?,
+        discount_type,
+        discount_value: row
+            .try_get("discount_value")
+            .map_err(|e| col_err("discount_value", e))?,
         notes: row.try_get("notes").map_err(|e| col_err("notes", e))?,
         expires_at: row
             .try_get("expires_at")

@@ -24,7 +24,7 @@ import {
   getStockStatusMeta,
   isTargetAllTimeLow,
 } from '../utils/format';
-import { getActivePromosForTarget, getPromoScopeLabel, pickBestPromo } from '../utils/promos';
+import { getActivePromosForTarget, getPromoScopeLabel, resolveTargetPricing } from '../utils/promos';
 import { safeOpenExternalUrl } from '../utils/url';
 
 export interface TargetCardProps {
@@ -55,7 +55,8 @@ export function TargetCard({
   );
   const isAllTimeLow = isTargetAllTimeLow(target);
   const activePromos = getActivePromosForTarget(target, allPromos);
-  const bestPromo = pickBestPromo(target, allPromos);
+  const pricing = resolveTargetPricing(target, allPromos);
+  const bestPromo = pricing.bestPromo;
   const effectiveOrderUrl = target.customOrderUrl?.trim() || target.orderUrl;
 
   const handleCopyPromo = async (promo: AggregatedPromo) => {
@@ -156,12 +157,43 @@ export function TargetCard({
         {/* Price + Badges */}
         <div className="flex flex-wrap items-baseline justify-between gap-2 rounded-xl border border-slate-800/80 bg-slate-950/60 px-3 py-2.5">
           <div className="flex flex-wrap items-baseline gap-2">
-            <span className="text-lg font-bold tracking-tight text-white">
-              {target.priceDisplay || formatCents(target.priceAmountCents, target.priceCurrency)}
-            </span>
-            <span className="text-xs text-slate-400">
-              / {formatBillingCycle(target.billingCycle)}
-            </span>
+            {pricing.discountedCents !== null &&
+            pricing.bestNumericPromo !== null &&
+            pricing.discountBadge ? (
+              <>
+                <span
+                  data-testid="card-discounted-price"
+                  className="text-lg font-bold tracking-tight text-emerald-300"
+                >
+                  {formatCents(pricing.discountedCents, target.priceCurrency, true)}
+                </span>
+                <span className="text-xs text-slate-400">
+                  / {formatBillingCycle(target.billingCycle)}
+                </span>
+                <span
+                  data-testid="card-discount-badge"
+                  title={`使用优惠码 ${pricing.bestNumericPromo.code}`}
+                  className="inline-flex items-center rounded-md border border-emerald-500/40 bg-emerald-500/15 px-1.5 py-0.5 text-[11px] font-semibold text-emerald-300"
+                >
+                  {pricing.discountBadge}
+                </span>
+                <span
+                  data-testid="card-original-price"
+                  className="text-xs text-slate-400 line-through"
+                >
+                  原价 {target.priceDisplay || formatCents(target.priceAmountCents, target.priceCurrency)}
+                </span>
+              </>
+            ) : (
+              <>
+                <span className="text-lg font-bold tracking-tight text-white">
+                  {target.priceDisplay || formatCents(target.priceAmountCents, target.priceCurrency)}
+                </span>
+                <span className="text-xs text-slate-400">
+                  / {formatBillingCycle(target.billingCycle)}
+                </span>
+              </>
+            )}
 
             {isAllTimeLow ? (
               <span className="inline-flex items-center rounded-md border border-amber-500/40 bg-amber-500/15 px-1.5 py-0.5 text-[11px] font-semibold text-amber-300">
@@ -189,9 +221,24 @@ export function TargetCard({
 
           <div className="flex items-center gap-2 text-[11px] text-slate-400">
             {target.lowestPriceAmountCents !== null ? (
-              <span>
-                最低 {formatCents(target.lowestPriceAmountCents, target.priceCurrency)}
-              </span>
+              pricing.lowestDiscountedCents !== null ? (
+                <span
+                  data-testid="card-lowest-price"
+                  title={`原价历史最低 ${formatCents(target.lowestPriceAmountCents, target.priceCurrency)}`}
+                >
+                  最低{' '}
+                  <strong className="text-emerald-300">
+                    {formatCents(pricing.lowestDiscountedCents, target.priceCurrency)}
+                  </strong>{' '}
+                  <span className="text-slate-500">
+                    (原 {formatCents(target.lowestPriceAmountCents, target.priceCurrency)})
+                  </span>
+                </span>
+              ) : (
+                <span data-testid="card-lowest-price">
+                  最低 {formatCents(target.lowestPriceAmountCents, target.priceCurrency)}
+                </span>
+              )
             ) : null}
           </div>
         </div>

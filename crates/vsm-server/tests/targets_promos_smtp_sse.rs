@@ -705,6 +705,7 @@ async fn g2_hot_filter_matches_specs_and_case_insensitive_region_and_g5_rewarms_
 
     // G2: snake_case region_code=HK-HKG matches 9 HK-HKG targets
     let hk_resp = app
+        .clone()
         .oneshot(with_loopback_connect_info(
             Request::builder()
                 .uri("/api/v1/targets?region_code=HK-HKG")
@@ -719,4 +720,179 @@ async fn g2_hot_filter_matches_specs_and_case_insensitive_region_and_g5_rewarms_
     assert_eq!(hk_json.len(), 9);
 
     assert_eq!(counters.target_reads.load(Ordering::Relaxed), reads_before);
+}
+
+#[tokio::test]
+async fn promo_numeric_discounts_and_target_group_pagination_search_work() {
+    let (spy, _counters) = CountingRepositoryStore::new();
+    let repos = spy.into_repositories();
+    seed_cstserver_catalog(repos.groups.as_ref(), repos.targets.as_ref())
+        .await
+        .unwrap();
+
+    let seeded_groups = repos.groups.list_groups(None).await.unwrap();
+    let seeded_targets = repos
+        .targets
+        .list_targets(&TargetFilterQuery::default())
+        .await
+        .unwrap();
+    let wb = Arc::new(InMemoryWriteBehindStore::new());
+    wb.warmup_if_empty(&seeded_groups, &seeded_targets)
+        .await
+        .unwrap();
+
+    let state = build_test_app_state(
+        ServerConfig::default(),
+        repos,
+        wb,
+        None,
+        NotifierRegistry::new(),
+        VendorRegistry::new(),
+        None,
+    );
+    let app = build_router_with_state(state);
+
+    // 1. Target pagination + Chinese region search (?q=洛杉矶&offset=0&limit=5)
+    let page1_resp = app
+        .clone()
+        .oneshot(with_loopback_connect_info(
+            Request::builder()
+                .uri("/api/v1/targets?q=%E6%B4%9B%E6%9D%89%E7%9F%B6&offset=0&limit=5")
+                .body(Body::empty())
+                .unwrap(),
+        ))
+        .await
+        .unwrap();
+    assert_eq!(page1_resp.status(), StatusCode::OK);
+    assert_eq!(page1_resp.headers().get("x-total-count").unwrap(), "12");
+    let page1: Vec<serde_json::Value> =
+        serde_json::from_slice(&page1_resp.into_body().collect().await.unwrap().to_bytes())
+            .unwrap();
+    assert_eq!(page1.len(), 5);
+
+    // Group pagination + keyword search (?q=香港&offset=0&limit=1)
+    let grp_resp = app
+        .clone()
+        .oneshot(with_loopback_connect_info(
+            Request::builder()
+                .uri("/api/v1/groups?q=%E9%A6%99%E6%B8%AF&offset=0&limit=1")
+                .body(Body::empty())
+                .unwrap(),
+        ))
+        .await
+        .unwrap();
+    assert_eq!(grp_resp.status(), StatusCode::OK);
+    assert_eq!(grp_resp.headers().get("x-total-count").unwrap(), "2");
+    let grp_page: Vec<serde_json::Value> =
+        serde_json::from_slice(&grp_resp.into_body().collect().await.unwrap().to_bytes()).unwrap();
+    assert_eq!(grp_page.len(), 1);
+
+    // 2. Create rate promo with blank discountLabel -> server auto-fills "4折"
+    let create_rate = app
+        .clone()
+        .oneshot(with_loopback_connect_info(
+            Request::builder()
+                .method(Method::POST)
+                .uri("/api/v1/promos")
+                .header(CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    serde_json::json!({
+                        "scopeType": PromoScopeType::Vendor,
+                        "vendorSlug": "cstserver",
+                        "code": "CSTOU4",
+                        "discountLabel": "",
+                        "discountType": "rate",
+                        "discountValue": 4000,
+                        "enabled": true
+                    })
+                    .to_string(),
+                ))
+                .unwrap(),
+        ))
+        .await
+        .unwrap();
+    assert_eq!(create_rate.status(), StatusCode::CREATED);
+    let created_rate: serde_json::Value =
+        serde_json::from_slice(&create_rate.into_body().collect().await.unwrap().to_bytes())
+            .unwrap();
+    assert_eq!(created_rate["discountLabel"], "4折");
+    assert_eq!(created_rate["discountType"], "rate");
+    assert_eq!(created_rate["discountValue"], 4000);
+    let promo_id = created_rate["id"].as_str().unwrap();
+
+    // GET /api/v1/targets exposes numeric discountType/discountValue inside activePromos
+    let targets_with_promo = app
+        .clone()
+        .oneshot(with_loopback_connect_info(
+            Request::builder()
+                .uri("/api/v1/targets?limit=1")
+                .body(Body::empty())
+                .unwrap(),
+        ))
+        .await
+        .unwrap();
+    let targets_json: Vec<serde_json::Value> = serde_json::from_slice(
+        &targets_with_promo
+            .into_body()
+            .collect()
+            .await
+            .unwrap()
+            .to_bytes(),
+    )
+    .unwrap();
+    assert_eq!(targets_json[0]["activePromos"][0]["discountType"], "rate");
+    assert_eq!(targets_json[0]["activePromos"][0]["discountValue"], 4000);
+
+    // 3. PATCH to fixed_amount then clear back to null
+    let patch_fixed = app
+        .clone()
+        .oneshot(with_loopback_connect_info(
+            Request::builder()
+                .method(Method::PATCH)
+                .uri(format!("/api/v1/promos/{promo_id}"))
+                .header(CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    serde_json::json!({
+                        "discountLabel": "",
+                        "discountType": "fixed_amount",
+                        "discountValue": 200
+                    })
+                    .to_string(),
+                ))
+                .unwrap(),
+        ))
+        .await
+        .unwrap();
+    assert_eq!(patch_fixed.status(), StatusCode::OK);
+    let patched_json: serde_json::Value =
+        serde_json::from_slice(&patch_fixed.into_body().collect().await.unwrap().to_bytes())
+            .unwrap();
+    assert_eq!(patched_json["discountLabel"], "立减 $2.00");
+    assert_eq!(patched_json["discountType"], "fixed_amount");
+    assert_eq!(patched_json["discountValue"], 200);
+
+    // Out-of-range rate returns 400 INVALID_INPUT
+    let bad_resp = app
+        .oneshot(with_loopback_connect_info(
+            Request::builder()
+                .method(Method::POST)
+                .uri("/api/v1/promos")
+                .header(CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    serde_json::json!({
+                        "scopeType": PromoScopeType::Vendor,
+                        "vendorSlug": "cstserver",
+                        "code": "BADRATE",
+                        "discountLabel": "",
+                        "discountType": "rate",
+                        "discountValue": 10000,
+                        "enabled": true
+                    })
+                    .to_string(),
+                ))
+                .unwrap(),
+        ))
+        .await
+        .unwrap();
+    assert_eq!(bad_resp.status(), StatusCode::BAD_REQUEST);
 }

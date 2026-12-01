@@ -2,7 +2,13 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { App } from '../App';
 import type { AuditLogEntry, MonitorGroup, PromoCode, TargetView } from '../types/api';
-import { NotificationChannelType, PromoScopeType, RouteType, StockStatus } from '../types/enums';
+import {
+  NotificationChannelType,
+  PromoDiscountType,
+  PromoScopeType,
+  RouteType,
+  StockStatus,
+} from '../types/enums';
 
 const SAMPLE_GROUPS: MonitorGroup[] = [
   {
@@ -159,7 +165,7 @@ const SAMPLE_PROMOS: PromoCode[] = [
   },
 ];
 
-function createDashboardFetchMock() {
+function createDashboardFetchMock(promosOverride: PromoCode[] = SAMPLE_PROMOS) {
   const probeCalls: Array<{ groupId?: string }> = [];
   const patchCalls: Array<{ id: string; body: Record<string, unknown> }> = [];
   let discoveryCalls = 0;
@@ -217,7 +223,7 @@ function createDashboardFetchMock() {
       });
     }
     if (url.endsWith('/api/v1/promos')) {
-      return new Response(JSON.stringify(SAMPLE_PROMOS), {
+      return new Response(JSON.stringify(promosOverride), {
         status: 200,
         headers: { 'content-type': 'application/json' },
       });
@@ -559,5 +565,80 @@ describe('DashboardPage, FilterBar, GroupView & TargetCard', () => {
     fireEvent.change(stockSelect, { target: { value: StockStatus.IN_STOCK } });
     expect(oosQuickBtn).toHaveAttribute('aria-pressed', 'false');
     expect(screen.getByText('CVM EX HKX1')).toBeInTheDocument();
+  });
+
+  it('displays discounted price, strikethrough original, discounted lowest price, and copies cheapest numeric promo', async () => {
+    const numericPromos: PromoCode[] = [
+      // Vendor 4折 -> tgt-356 ($7.98 -> $3.19) and tgt-291 ($5.00 -> $2.00)
+      {
+        id: 'pr-rate4',
+        scopeType: PromoScopeType.VENDOR,
+        vendorSlug: 'cstserver',
+        groupId: null,
+        targetId: null,
+        code: 'CSTOU4',
+        discountLabel: '4折',
+        discountType: PromoDiscountType.RATE,
+        discountValue: 4000,
+        notes: null,
+        expiresAt: null,
+        enabled: true,
+        createdAt: '2026-12-01T00:00:00Z',
+        updatedAt: '2026-12-01T00:00:00Z',
+      },
+      // Target 7折 on tgt-356 ($7.98 -> $5.59) - less generous than 4折
+      {
+        id: 'pr-target7',
+        scopeType: PromoScopeType.TARGET,
+        vendorSlug: null,
+        groupId: null,
+        targetId: 'tgt-356',
+        code: 'TARGET70',
+        discountLabel: '7折',
+        discountType: PromoDiscountType.RATE,
+        discountValue: 7000,
+        notes: null,
+        expiresAt: null,
+        enabled: true,
+        createdAt: '2026-12-01T00:00:00Z',
+        updatedAt: '2026-12-01T00:00:00Z',
+      },
+    ];
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: { writeText },
+    });
+    const openSpy = vi.spyOn(window, 'open').mockImplementation(() => null);
+
+    const { fetchMock } = createDashboardFetchMock(numericPromos);
+    render(<App fetchImpl={fetchMock} />);
+
+    await waitFor(() => {
+      expect(screen.getByText('CVM EPYC LACN2 X2')).toBeInTheDocument();
+    });
+
+    const card356 = screen.getByTestId('target-card-tgt-356');
+    expect(card356.querySelector('[data-testid="card-discounted-price"]')).toHaveTextContent(
+      '$3.19 USD',
+    );
+    expect(card356.querySelector('[data-testid="card-discount-badge"]')).toHaveTextContent('4折');
+    expect(card356.querySelector('[data-testid="card-original-price"]')).toHaveTextContent(
+      '原价 $7.98 USD',
+    );
+    // Lowest price $7.98 -> $3.19 (原 $7.98)
+    expect(card356.querySelector('[data-testid="card-lowest-price"]')).toHaveTextContent(
+      '最低 $3.19 (原 $7.98)',
+    );
+
+    // Copy-promo-and-order picks cheapest CSTOU4 over TARGET70
+    const comboBtn = card356.querySelector('button:has(svg)') as HTMLButtonElement | null;
+    const comboButtons = screen.getAllByRole('button', { name: /复制优惠码并下单/ });
+    expect(comboBtn).not.toBeNull();
+    fireEvent.click(comboButtons[0]);
+    await waitFor(() => {
+      expect(writeText).toHaveBeenCalledWith('CSTOU4');
+    });
+    openSpy.mockRestore();
   });
 });

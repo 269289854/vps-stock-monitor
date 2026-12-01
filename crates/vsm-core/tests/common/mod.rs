@@ -487,6 +487,8 @@ impl PromoRepository for InMemoryPromoRepo {
             target_id: cmd.target_id,
             code: cmd.code,
             discount_label: cmd.discount_label,
+            discount_type: cmd.discount_type,
+            discount_value: cmd.discount_value,
             notes: cmd.notes,
             expires_at: cmd.expires_at,
             enabled: cmd.enabled,
@@ -508,6 +510,12 @@ impl PromoRepository for InMemoryPromoRepo {
         }
         if let Some(discount_label) = cmd.discount_label {
             promo.discount_label = discount_label;
+        }
+        if let Some(discount_type) = cmd.discount_type {
+            promo.discount_type = discount_type;
+        }
+        if let Some(discount_value) = cmd.discount_value {
+            promo.discount_value = discount_value;
         }
         if let Some(notes) = cmd.notes {
             promo.notes = notes;

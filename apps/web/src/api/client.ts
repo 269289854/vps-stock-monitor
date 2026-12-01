@@ -5,8 +5,10 @@ import type {
   AuthMeResult,
   CreatePromoCmd,
   ErrorEnvelope,
+  GroupFilterQuery,
   HealthResponse,
   MonitorGroup,
+  PaginatedResult,
   PriceHistoryEntry,
   PromoCode,
   SmtpSettingsView,
@@ -260,11 +262,11 @@ export function createApiClient(config: ApiClientConfig) {
     return activeRefreshPromise;
   };
 
-  async function request<T>(
+  async function requestWithHeaders<T>(
     opts: RequestOptions,
     hasRetriedAuth = false,
     tokenOverride?: string,
-  ): Promise<T> {
+  ): Promise<{ data: T; headers: Headers }> {
     const url = buildApiUrl(config.getBaseUrl(), opts.path, opts.query);
     const headers = new Headers();
     headers.set(HTTP_HEADERS.ACCEPT, opts.accept ?? HTTP_HEADERS.CONTENT_TYPE_JSON);
@@ -303,7 +305,7 @@ export function createApiClient(config: ApiClientConfig) {
           refreshedToken = null;
         }
         if (refreshedToken && refreshedToken.trim()) {
-          return request<T>(opts, true, refreshedToken.trim());
+          return requestWithHeaders<T>(opts, true, refreshedToken.trim());
         }
       }
       const apiErr = await parseApiErrorResponse(response);
@@ -316,23 +318,41 @@ export function createApiClient(config: ApiClientConfig) {
     }
 
     if (opts.responseType === 'void' || response.status === HTTP_STATUS.NO_CONTENT) {
-      return undefined as T;
+      return { data: undefined as T, headers: response.headers };
     }
 
     if (opts.responseType === 'text') {
-      return (await response.text()) as T;
+      return { data: (await response.text()) as T, headers: response.headers };
     }
 
     const contentLength = response.headers.get('content-length');
     if (contentLength === '0') {
-      return undefined as T;
+      return { data: undefined as T, headers: response.headers };
     }
 
     const rawBody = await response.text();
     if (!rawBody.trim()) {
-      return undefined as T;
+      return { data: undefined as T, headers: response.headers };
     }
-    return JSON.parse(rawBody) as T;
+    return { data: JSON.parse(rawBody) as T, headers: response.headers };
+  }
+
+  async function request<T>(
+    opts: RequestOptions,
+    hasRetriedAuth = false,
+    tokenOverride?: string,
+  ): Promise<T> {
+    const res = await requestWithHeaders<T>(opts, hasRetriedAuth, tokenOverride);
+    return res.data;
+  }
+
+  function parseTotalHeader(headers: Headers, fallback: number): number {
+    const raw = headers.get('x-total-count');
+    if (!raw) {
+      return fallback;
+    }
+    const parsed = Number.parseInt(raw, 10);
+    return Number.isFinite(parsed) && parsed >= 0 ? parsed : fallback;
   }
 
   return {
@@ -360,12 +380,42 @@ export function createApiClient(config: ApiClientConfig) {
       return unwrapMe(raw);
     },
 
-    async listGroups(): Promise<MonitorGroup[]> {
+    async listGroups(filters?: GroupFilterQuery): Promise<MonitorGroup[]> {
+      const query: QueryParams | undefined = filters
+        ? {
+            vendorSlug: filters.vendorSlug,
+            q: filters.q,
+            offset: filters.offset,
+            limit: filters.limit,
+          }
+        : undefined;
       const raw = await request<unknown>({
         method: 'GET',
         path: API_ROUTES.GROUPS,
+        query,
       });
       return unwrapArray<MonitorGroup>(raw, ['groups', 'items']);
+    },
+
+    async listGroupsPage(filters?: GroupFilterQuery): Promise<PaginatedResult<MonitorGroup>> {
+      const query: QueryParams | undefined = filters
+        ? {
+            vendorSlug: filters.vendorSlug,
+            q: filters.q,
+            offset: filters.offset,
+            limit: filters.limit,
+          }
+        : undefined;
+      const { data, headers } = await requestWithHeaders<unknown>({
+        method: 'GET',
+        path: API_ROUTES.GROUPS,
+        query,
+      });
+      const items = unwrapArray<MonitorGroup>(data, ['groups', 'items']);
+      return {
+        items,
+        total: parseTotalHeader(headers, items.length),
+      };
     },
 
     async listTargets(filters?: TargetFilterQuery): Promise<TargetView[]> {
@@ -379,6 +429,8 @@ export function createApiClient(config: ApiClientConfig) {
             stockStatus: filters.stockStatus || undefined,
             tag: filters.tag,
             q: filters.q,
+            offset: filters.offset,
+            limit: filters.limit,
           }
         : undefined;
       const raw = await request<unknown>({
@@ -387,6 +439,33 @@ export function createApiClient(config: ApiClientConfig) {
         query,
       });
       return unwrapArray<TargetView>(raw, ['targets', 'items']);
+    },
+
+    async listTargetsPage(filters?: TargetFilterQuery): Promise<PaginatedResult<TargetView>> {
+      const query: QueryParams | undefined = filters
+        ? {
+            vendorSlug: filters.vendorSlug,
+            groupId: filters.groupId,
+            regionCode: filters.regionCode,
+            routeType: filters.routeType || undefined,
+            chinaOptimized: filters.chinaOptimized,
+            stockStatus: filters.stockStatus || undefined,
+            tag: filters.tag,
+            q: filters.q,
+            offset: filters.offset,
+            limit: filters.limit,
+          }
+        : undefined;
+      const { data, headers } = await requestWithHeaders<unknown>({
+        method: 'GET',
+        path: API_ROUTES.TARGETS,
+        query,
+      });
+      const items = unwrapArray<TargetView>(data, ['targets', 'items']);
+      return {
+        items,
+        total: parseTotalHeader(headers, items.length),
+      };
     },
 
     updateTarget(id: string, cmd: UpdateTargetCmd): Promise<TargetView> {

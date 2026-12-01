@@ -105,6 +105,100 @@ define_string_enum! {
 }
 
 define_string_enum! {
+    /// Structured numeric discount calculation type (`rate`: 100..=9900 bps, `fixed_amount`: cents > 0).
+    pub enum PromoDiscountType {
+        Rate => "rate",
+        FixedAmount => "fixed_amount",
+    }
+}
+
+/// Minimum allowed discount rate in basis points (0.1折 = 1%).
+pub const MIN_PROMO_DISCOUNT_RATE_BPS: i64 = 100;
+/// Maximum allowed discount rate in basis points (9.9折 = 99%).
+pub const MAX_PROMO_DISCOUNT_RATE_BPS: i64 = 9900;
+
+/// Validates structured promo discount fields (`(None, None)` or matching `(type, value)` pair).
+pub fn validate_promo_discount(
+    discount_type: Option<PromoDiscountType>,
+    discount_value: Option<i64>,
+) -> Result<(), CoreError> {
+    match (discount_type, discount_value) {
+        (None, None) => Ok(()),
+        (Some(PromoDiscountType::Rate), Some(bps)) => {
+            if (MIN_PROMO_DISCOUNT_RATE_BPS..=MAX_PROMO_DISCOUNT_RATE_BPS).contains(&bps) {
+                Ok(())
+            } else {
+                Err(CoreError::InvalidInput(format!(
+                    "rate discountValue must be between {MIN_PROMO_DISCOUNT_RATE_BPS} and {MAX_PROMO_DISCOUNT_RATE_BPS} basis points (0.1折..9.9折)"
+                )))
+            }
+        }
+        (Some(PromoDiscountType::FixedAmount), Some(cents)) => {
+            if cents > 0 {
+                Ok(())
+            } else {
+                Err(CoreError::InvalidInput(
+                    "fixed_amount discountValue must be greater than 0 cents".to_owned(),
+                ))
+            }
+        }
+        _ => Err(CoreError::InvalidInput(
+            "discountType and discountValue must either both be provided or both be null"
+                .to_owned(),
+        )),
+    }
+}
+
+/// Applies a structured promo discount to an original amount in minor units (`cents >= 0`).
+#[must_use]
+pub fn apply_promo_discount_cents(
+    original_cents: i64,
+    discount_type: Option<PromoDiscountType>,
+    discount_value: Option<i64>,
+) -> Option<i64> {
+    if original_cents < 0 {
+        return None;
+    }
+    match (discount_type, discount_value) {
+        (Some(PromoDiscountType::Rate), Some(bps))
+            if (MIN_PROMO_DISCOUNT_RATE_BPS..=MAX_PROMO_DISCOUNT_RATE_BPS).contains(&bps) =>
+        {
+            let rounded = (i128::from(original_cents) * i128::from(bps) + 5_000) / 10_000;
+            i64::try_from(rounded.max(0)).ok()
+        }
+        (Some(PromoDiscountType::FixedAmount), Some(off)) if off > 0 => {
+            Some(original_cents.saturating_sub(off).max(0))
+        }
+        _ => None,
+    }
+}
+
+/// Generates a concise Chinese discount description from structured `(type, value)` fields.
+#[must_use]
+pub fn default_promo_discount_label(
+    discount_type: PromoDiscountType,
+    discount_value: i64,
+) -> String {
+    match discount_type {
+        PromoDiscountType::Rate => {
+            let whole = discount_value / 1_000;
+            let frac = (discount_value % 1_000).abs();
+            if frac == 0 {
+                format!("{whole}折")
+            } else {
+                let raw = format!("{whole}.{frac:03}");
+                let trimmed = raw.trim_end_matches('0').trim_end_matches('.');
+                format!("{trimmed}折")
+            }
+        }
+        PromoDiscountType::FixedAmount => {
+            let clamped = discount_value.max(0);
+            format!("立减 ${}.{:02}", clamped / 100, clamped % 100)
+        }
+    }
+}
+
+define_string_enum! {
     /// Server authentication mode.
     pub enum AuthMode {
         Oidc => "oidc",
@@ -296,6 +390,10 @@ pub struct PromoCode {
     pub target_id: Option<Uuid>,
     pub code: String,
     pub discount_label: String,
+    #[serde(default)]
+    pub discount_type: Option<PromoDiscountType>,
+    #[serde(default)]
+    pub discount_value: Option<i64>,
     pub notes: Option<String>,
     pub expires_at: Option<DateTime<Utc>>,
     pub enabled: bool,
@@ -319,6 +417,10 @@ pub struct AggregatedPromo {
     pub scope_type: PromoScopeType,
     pub code: String,
     pub discount_label: String,
+    #[serde(default)]
+    pub discount_type: Option<PromoDiscountType>,
+    #[serde(default)]
+    pub discount_value: Option<i64>,
     pub notes: Option<String>,
     pub expires_at: Option<DateTime<Utc>>,
 }
@@ -330,6 +432,8 @@ impl From<&PromoCode> for AggregatedPromo {
             scope_type: promo.scope_type,
             code: promo.code.clone(),
             discount_label: promo.discount_label.clone(),
+            discount_type: promo.discount_type,
+            discount_value: promo.discount_value,
             notes: promo.notes.clone(),
             expires_at: promo.expires_at,
         }
@@ -498,7 +602,12 @@ pub struct CreatePromoCmd {
     pub group_id: Option<Uuid>,
     pub target_id: Option<Uuid>,
     pub code: String,
+    #[serde(default)]
     pub discount_label: String,
+    #[serde(default)]
+    pub discount_type: Option<PromoDiscountType>,
+    #[serde(default)]
+    pub discount_value: Option<i64>,
     pub notes: Option<String>,
     pub expires_at: Option<DateTime<Utc>>,
     pub enabled: bool,
@@ -510,6 +619,10 @@ pub struct CreatePromoCmd {
 pub struct UpdatePromoCmd {
     pub code: Option<String>,
     pub discount_label: Option<String>,
+    #[serde(default, deserialize_with = "deserialize_double_option")]
+    pub discount_type: Option<Option<PromoDiscountType>>,
+    #[serde(default, deserialize_with = "deserialize_double_option")]
+    pub discount_value: Option<Option<i64>>,
     #[serde(default, deserialize_with = "deserialize_double_option")]
     pub notes: Option<Option<String>>,
     #[serde(default, deserialize_with = "deserialize_double_option")]
@@ -788,5 +901,51 @@ mod tests {
         let debug = format!("{record:?}");
         assert!(!debug.contains("supersecretciphertext"));
         assert!(debug.contains(SECRET_MASK_REDACTED_PLACEHOLDER));
+    }
+
+    #[test]
+    fn promo_discount_math_validation_and_default_labels_work() {
+        assert_eq!(
+            apply_promo_discount_cents(498, Some(PromoDiscountType::Rate), Some(4000)),
+            Some(199)
+        );
+        assert_eq!(
+            apply_promo_discount_cents(798, Some(PromoDiscountType::Rate), Some(8500)),
+            Some(678)
+        );
+        assert_eq!(
+            apply_promo_discount_cents(498, Some(PromoDiscountType::FixedAmount), Some(200)),
+            Some(298)
+        );
+        assert_eq!(
+            apply_promo_discount_cents(150, Some(PromoDiscountType::FixedAmount), Some(500)),
+            Some(0)
+        );
+        assert_eq!(apply_promo_discount_cents(498, None, None), None);
+
+        assert_eq!(
+            default_promo_discount_label(PromoDiscountType::Rate, 4000),
+            "4折"
+        );
+        assert_eq!(
+            default_promo_discount_label(PromoDiscountType::Rate, 8500),
+            "8.5折"
+        );
+        assert_eq!(
+            default_promo_discount_label(PromoDiscountType::Rate, 7250),
+            "7.25折"
+        );
+        assert_eq!(
+            default_promo_discount_label(PromoDiscountType::FixedAmount, 200),
+            "立减 $2.00"
+        );
+
+        assert!(validate_promo_discount(None, None).is_ok());
+        assert!(validate_promo_discount(Some(PromoDiscountType::Rate), Some(4000)).is_ok());
+        assert!(validate_promo_discount(Some(PromoDiscountType::FixedAmount), Some(1)).is_ok());
+        assert!(validate_promo_discount(Some(PromoDiscountType::Rate), Some(50)).is_err());
+        assert!(validate_promo_discount(Some(PromoDiscountType::Rate), Some(10_000)).is_err());
+        assert!(validate_promo_discount(Some(PromoDiscountType::FixedAmount), Some(0)).is_err());
+        assert!(validate_promo_discount(Some(PromoDiscountType::Rate), None).is_err());
     }
 }

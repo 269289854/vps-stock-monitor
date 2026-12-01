@@ -6,8 +6,10 @@ use std::str::FromStr;
 use axum::extract::{Path, State};
 use axum::Json;
 use chrono::{DateTime, Utc};
+use http::{HeaderMap, HeaderName, HeaderValue};
 use serde::{Deserialize, Deserializer};
 use uuid::Uuid;
+use vsm_core::cache::write_behind::group_matches_q;
 use vsm_core::domain::{
     MonitorGroup, NewPriceHistoryEntry, NewStockEvent, PriceHistoryEntry, RouteType, StockEvent,
     StockStatus, TargetFilterQuery, TargetHistoryResponse, TargetView, UpdateTargetCmd,
@@ -27,6 +29,11 @@ const MAX_HISTORY_LIMIT: usize = 1000;
 pub struct GroupsQueryParams {
     #[serde(alias = "vendor_slug")]
     pub vendor_slug: Option<String>,
+    pub q: Option<String>,
+    #[serde(default, deserialize_with = "deserialize_opt_from_str")]
+    pub offset: Option<usize>,
+    #[serde(default, deserialize_with = "deserialize_opt_from_str")]
+    pub limit: Option<usize>,
 }
 
 /// Query parameters for `GET /api/v1/targets`, accepting both `camelCase` and `snake_case`.
@@ -59,6 +66,10 @@ pub struct TargetFilterQueryParams {
     pub stock_status: Option<StockStatus>,
     pub tag: Option<String>,
     pub q: Option<String>,
+    #[serde(default, deserialize_with = "deserialize_opt_from_str")]
+    pub offset: Option<usize>,
+    #[serde(default, deserialize_with = "deserialize_opt_from_str")]
+    pub limit: Option<usize>,
 }
 
 impl From<TargetFilterQueryParams> for TargetFilterQuery {
@@ -103,18 +114,44 @@ pub struct TriggerProbeRequest {
     pub group_id: Option<Uuid>,
 }
 
+const MAX_PAGE_LIMIT: usize = 200;
+
+fn paginate_vec<T>(items: Vec<T>, offset: Option<usize>, limit: Option<usize>) -> (Vec<T>, usize) {
+    let total = items.len();
+    if offset.is_none() && limit.is_none() {
+        return (items, total);
+    }
+    let start = offset.unwrap_or(0).min(total);
+    let take = limit
+        .map(|l| l.clamp(1, MAX_PAGE_LIMIT))
+        .unwrap_or_else(|| total.saturating_sub(start));
+    let sliced = items.into_iter().skip(start).take(take).collect();
+    (sliced, total)
+}
+
+fn total_count_headers(total: usize) -> HeaderMap {
+    let mut headers = HeaderMap::new();
+    let count = u64::try_from(total).unwrap_or(u64::MAX);
+    headers.insert(
+        HeaderName::from_static("x-total-count"),
+        HeaderValue::from(count),
+    );
+    headers
+}
+
 /// `GET /api/v1/groups` — reads monitored groups directly from Redis/L1 hot state (0 PG queries).
 pub async fn list_groups(
     State(state): State<AppState>,
     AuthenticatedAdmin(_admin): AuthenticatedAdmin,
     req_id: RequestId,
     ApiQuery(query): ApiQuery<GroupsQueryParams>,
-) -> Result<Json<Vec<MonitorGroup>>, ApiError> {
+) -> Result<(HeaderMap, Json<Vec<MonitorGroup>>), ApiError> {
     let vendor_slug = query
         .vendor_slug
         .as_deref()
         .map(str::trim)
         .filter(|s| !s.is_empty());
+    let q_needle = query.q.as_deref().map(str::trim).filter(|s| !s.is_empty());
     let mut groups = state
         .write_behind
         .list_groups_hot()
@@ -150,7 +187,11 @@ pub async fn list_groups(
     if let Some(slug) = vendor_slug {
         groups.retain(|g| g.vendor_slug == slug);
     }
-    Ok(Json(groups))
+    if let Some(needle) = q_needle {
+        groups.retain(|g| group_matches_q(g, needle));
+    }
+    let (paged, total) = paginate_vec(groups, query.offset, query.limit);
+    Ok((total_count_headers(total), Json(paged)))
 }
 
 /// `GET /api/v1/targets` — reads targets directly from Redis/L1 hot state (0 PG queries),
@@ -160,7 +201,9 @@ pub async fn list_targets(
     AuthenticatedAdmin(_admin): AuthenticatedAdmin,
     req_id: RequestId,
     ApiQuery(params): ApiQuery<TargetFilterQueryParams>,
-) -> Result<Json<Vec<TargetView>>, ApiError> {
+) -> Result<(HeaderMap, Json<Vec<TargetView>>), ApiError> {
+    let offset = params.offset;
+    let limit = params.limit;
     let filter: TargetFilterQuery = params.into();
     let mut targets = state
         .write_behind
@@ -211,6 +254,7 @@ pub async fn list_targets(
             }
         }
     }
+    let (paged_targets, total) = paginate_vec(targets, offset, limit);
     let promos = state
         .promo_cache
         .get_or_load(state.repos.promos.as_ref())
@@ -218,7 +262,7 @@ pub async fn list_targets(
         .map_err(|err| ApiError::new(&req_id.0, err))?;
 
     let now = Utc::now();
-    let views: Vec<TargetView> = targets
+    let views: Vec<TargetView> = paged_targets
         .into_iter()
         .map(|target| {
             let is_all_time_low = target.is_all_time_low();
@@ -236,7 +280,7 @@ pub async fn list_targets(
             }
         })
         .collect();
-    Ok(Json(views))
+    Ok((total_count_headers(total), Json(views)))
 }
 
 /// `PATCH /api/v1/targets/{id}` — writes user-editable fields directly to PG,

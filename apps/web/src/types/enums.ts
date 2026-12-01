@@ -45,6 +45,12 @@ export const PromoScopeType = {
 } as const;
 export type PromoScopeType = (typeof PromoScopeType)[keyof typeof PromoScopeType];
 
+export const PromoDiscountType = {
+  RATE: 'rate',
+  FIXED_AMOUNT: 'fixed_amount',
+} as const;
+export type PromoDiscountType = (typeof PromoDiscountType)[keyof typeof PromoDiscountType];
+
 export const AuthMode = {
   OIDC: 'oidc',
   DEV_BYPASS: 'dev_bypass',

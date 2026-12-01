@@ -139,6 +139,67 @@ where
     }
 }
 
+/// Maps normalized datacenter/country codes into Chinese search keywords so API `?q=`
+/// matches user queries such as `"香港"`, `"洛杉矶"`, `"日本"`, `"德国"`.
+#[must_use]
+pub fn region_zh_keywords(region_code: &str) -> &'static str {
+    let normalized = region_code.trim().to_ascii_lowercase();
+    match normalized.as_str() {
+        "us-lax" => "美国 洛杉矶",
+        "us-sjc" => "美国 圣何塞",
+        "us-sea" => "美国 西雅图",
+        "us-nyc" | "us-ewr" => "美国 纽约",
+        "us-dal" | "us-dfw" => "美国 达拉斯",
+        "us-chi" | "us-ord" => "美国 芝加哥",
+        "us-mia" => "美国 迈阿密",
+        "us-fmt" => "美国 弗里蒙特",
+        "us-ash" | "us-iad" => "美国 阿什本",
+        "us-atl" => "美国 亚特兰大",
+        "hk-hkg" | "hk" => "中国香港 香港",
+        "jp-tyo" | "jp-nrt" => "日本 东京",
+        "jp-osa" | "jp-kix" => "日本 大阪",
+        "de-fra" => "德国 法兰克福",
+        "sg-sin" | "sg" => "新加坡",
+        "tw-tpe" | "tw" => "中国台湾 台北",
+        "kr-sel" | "kr-icn" => "韩国 首尔",
+        "gb-lon" | "uk-lon" => "英国 伦敦",
+        "nl-ams" => "荷兰 阿姆斯特丹",
+        "fr-par" => "法国 巴黎",
+        "ca-yyz" => "加拿大 多伦多",
+        "ca-yvr" => "加拿大 温哥华",
+        "au-syd" => "澳大利亚 悉尼",
+        _ => match normalized.split('-').next().unwrap_or("") {
+            "us" => "美国",
+            "hk" => "中国香港 香港",
+            "jp" => "日本",
+            "de" => "德国",
+            "sg" => "新加坡",
+            "tw" => "中国台湾",
+            "kr" => "韩国",
+            "gb" | "uk" => "英国",
+            "nl" => "荷兰",
+            "fr" => "法国",
+            "ca" => "加拿大",
+            "au" => "澳大利亚",
+            _ => "",
+        },
+    }
+}
+
+/// Evaluates whether `group` matches an optional `?q=` search keyword.
+#[must_use]
+pub fn group_matches_q(group: &MonitorGroup, q: &str) -> bool {
+    let needle = q.trim().to_lowercase();
+    if needle.is_empty() {
+        return true;
+    }
+    group.name.to_lowercase().contains(&needle)
+        || group.vendor_slug.to_lowercase().contains(&needle)
+        || group.external_gid.to_lowercase().contains(&needle)
+        || group.region_code.to_lowercase().contains(&needle)
+        || region_zh_keywords(&group.region_code).contains(&needle)
+}
+
 pub(crate) fn target_matches_filter(target: &MonitorTarget, filter: &TargetFilterQuery) -> bool {
     let vendor_slug = filter
         .vendor_slug
@@ -170,16 +231,22 @@ pub(crate) fn target_matches_filter(target: &MonitorTarget, filter: &TargetFilte
             .is_none_or(|ss| target.stock_status == ss)
         && tag.is_none_or(|t| target.custom_tags.iter().any(|c| c == t))
         && filter.q.as_ref().is_none_or(|q| {
-            let needle = q.trim().to_ascii_lowercase();
+            let needle = q.trim().to_lowercase();
             needle.is_empty()
-                || target.name.to_ascii_lowercase().contains(&needle)
-                || target.vendor_slug.to_ascii_lowercase().contains(&needle)
-                || target.region_code.to_ascii_lowercase().contains(&needle)
-                || target.external_pid.to_ascii_lowercase().contains(&needle)
+                || target.name.to_lowercase().contains(&needle)
+                || target.vendor_slug.to_lowercase().contains(&needle)
+                || target.region_code.to_lowercase().contains(&needle)
+                || region_zh_keywords(&target.region_code).contains(&needle)
+                || target.external_gid.to_lowercase().contains(&needle)
+                || target.external_pid.to_lowercase().contains(&needle)
                 || target
                     .specs
                     .iter()
-                    .any(|spec| spec.to_ascii_lowercase().contains(&needle))
+                    .any(|spec| spec.to_lowercase().contains(&needle))
+                || target
+                    .custom_tags
+                    .iter()
+                    .any(|t| t.to_lowercase().contains(&needle))
         })
 }
 

@@ -5,7 +5,7 @@ use std::fmt::Write as _;
 
 use chrono::{DateTime, Utc};
 
-use crate::domain::{AggregatedPromo, MonitorTarget, RenderedAlert};
+use crate::domain::{apply_promo_discount_cents, AggregatedPromo, MonitorTarget, RenderedAlert};
 use crate::url_guard::validate_http_url;
 
 /// Input context for rendering restock, price-drop, fault, or test alerts.
@@ -134,7 +134,12 @@ fn render_restock(target: &MonitorTarget, promos: &[AggregatedPromo]) -> Rendere
     if !target.specs.is_empty() {
         let _ = writeln!(text, "配置: {}", target.specs.join(" | "));
     }
-    append_promos_text(&mut text, promos);
+    append_promos_text(
+        &mut text,
+        promos,
+        target.price_amount_cents,
+        &target.price_currency,
+    );
     if let Some(url) = &safe_order_url {
         let _ = writeln!(text, "立即下单: {url}");
     }
@@ -187,7 +192,12 @@ fn render_price_drop(
     if !target.specs.is_empty() {
         let _ = writeln!(text, "配置: {}", target.specs.join(" | "));
     }
-    append_promos_text(&mut text, promos);
+    append_promos_text(
+        &mut text,
+        promos,
+        target.price_amount_cents,
+        &target.price_currency,
+    );
     if let Some(url) = &safe_order_url {
         let _ = writeln!(text, "立即下单: {url}");
     }
@@ -286,13 +296,23 @@ fn render_test_email(service_name: &str, sent_at: DateTime<Utc>) -> RenderedAler
     }
 }
 
-fn append_promos_text(out: &mut String, promos: &[AggregatedPromo]) {
+fn append_promos_text(
+    out: &mut String,
+    promos: &[AggregatedPromo],
+    price_cents: Option<i64>,
+    currency: &str,
+) {
     if promos.is_empty() {
         return;
     }
     let _ = writeln!(out, "可用优惠码:");
     for promo in promos {
         let _ = write!(out, "  - [{}] {}", promo.code, promo.discount_label);
+        if let Some(discounted) = price_cents
+            .and_then(|c| apply_promo_discount_cents(c, promo.discount_type, promo.discount_value))
+        {
+            let _ = write!(out, " — 折后参考价 {}", format_cents(discounted, currency));
+        }
         if let Some(notes) = &promo.notes {
             let trimmed = notes.trim();
             if !trimmed.is_empty() {
@@ -364,6 +384,15 @@ fn build_target_html_body(
                 escape_html(&promo.code),
                 escape_html(&promo.discount_label),
             );
+            if let Some(discounted) = target.price_amount_cents.and_then(|c| {
+                apply_promo_discount_cents(c, promo.discount_type, promo.discount_value)
+            }) {
+                let _ = write!(
+                    html,
+                    " <strong style=\"color:#059669;\">(折后参考价 {})</strong>",
+                    escape_html(&format_cents(discounted, &target.price_currency))
+                );
+            }
             if let Some(notes) = &promo.notes {
                 if !notes.trim().is_empty() {
                     let _ = write!(

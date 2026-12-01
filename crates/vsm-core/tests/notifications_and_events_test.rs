@@ -17,8 +17,8 @@ use vsm_core::cache::{InMemoryWriteBehindStore, TieredGroupCache};
 use vsm_core::constants::CRYPTO_KEY_BYTE_LEN;
 use vsm_core::crypto::EnvelopeCipher;
 use vsm_core::domain::{
-    AggregatedPromo, CreatePromoCmd, MonitorEventKind, NotificationChannelType, PromoScopeType,
-    RouteType, StockStatus, TargetFilterQuery, UpsertGroupCmd,
+    AggregatedPromo, CreatePromoCmd, MonitorEventKind, NotificationChannelType, PromoDiscountType,
+    PromoScopeType, RouteType, StockStatus, TargetFilterQuery, UpsertGroupCmd,
 };
 use vsm_core::events::{
     run_observer_loop, AlertDispatchObserver, AuditObserver, MonitorEvent, MonitorEventBus,
@@ -162,7 +162,9 @@ fn alert_renderer_escapes_xss_validates_urls_and_includes_promos() -> TestResult
         id: Uuid::new_v4(),
         scope_type: PromoScopeType::Vendor,
         code: "CST2026<B>".to_owned(),
-        discount_label: "20% OFF".to_owned(),
+        discount_label: "8折".to_owned(),
+        discount_type: Some(PromoDiscountType::Rate),
+        discount_value: Some(8000),
         notes: Some("Recurring".to_owned()),
         expires_at: None,
     }];
@@ -179,6 +181,8 @@ fn alert_renderer_escapes_xss_validates_urls_and_includes_promos() -> TestResult
     assert!(!rendered.html_body.contains("javascript:alert(1)"));
     assert!(rendered.html_body.contains("CST2026&lt;B&gt;"));
     assert!(rendered.text_body.contains("CST2026<B>"));
+    assert!(rendered.text_body.contains("折后参考价 $6.38"));
+    assert!(rendered.html_body.contains("折后参考价 $6.38"));
     assert!(!rendered.html_body.contains("立即下单"));
 
     // Valid order_url passes through and renders CTA button.
@@ -255,6 +259,8 @@ async fn event_bus_dispatch_observer_respects_cooldown_and_writes_audit_log() ->
             target_id: None,
             code: "VIP25OFF".to_owned(),
             discount_label: "25% OFF".to_owned(),
+            discount_type: None,
+            discount_value: None,
             notes: Some("Monthly recurring".to_owned()),
             expires_at: None,
             enabled: true,
@@ -508,6 +514,8 @@ async fn write_behind_pipeline_and_observer_dispatch_hot_restock_and_price_drop_
             target_id: None,
             code: "HOTWB15".to_owned(),
             discount_label: "15% OFF".to_owned(),
+            discount_type: None,
+            discount_value: None,
             notes: None,
             expires_at: None,
             enabled: true,

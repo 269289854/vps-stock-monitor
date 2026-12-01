@@ -1,5 +1,5 @@
 import { AlertCircle, Plus, Save, Ticket, Trash2, X } from 'lucide-react';
-import React, { useState } from 'react';
+import React, { useCallback, useMemo, useState } from 'react';
 import type { ApiClient } from '../api/client';
 import type {
   CreatePromoCmd,
@@ -8,9 +8,18 @@ import type {
   TargetView,
   UpdatePromoCmd,
 } from '../types/api';
-import { PromoScopeType } from '../types/enums';
-import { formatTimestamp } from '../utils/format';
-import { getPromoScopeLabel, isPromoActiveAt } from '../utils/promos';
+import { PromoDiscountType, PromoScopeType } from '../types/enums';
+import { formatCents, formatRegionLabel, formatTimestamp } from '../utils/format';
+import {
+  computeDiscountedPriceCents,
+  formatPromoDiscountBadge,
+  formatRateBpsToZhe,
+  getPromoScopeLabel,
+  isPromoActiveAt,
+  MAX_PROMO_DISCOUNT_RATE_BPS,
+  MIN_PROMO_DISCOUNT_RATE_BPS,
+} from '../utils/promos';
+import { AsyncPaginatedCombobox, type ComboboxItem } from './AsyncPaginatedCombobox';
 
 export interface PromoManagerModalProps {
   api: ApiClient;
@@ -33,6 +42,40 @@ function toDatetimeLocalValue(iso: string | null | undefined): string {
   const d = new Date(ms);
   const pad = (n: number) => String(n).padStart(2, '0');
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+
+function toTargetComboboxItem(t: TargetView): ComboboxItem {
+  return {
+    id: t.id,
+    title: `${t.name} (pid=${t.externalPid})`,
+    subtitle: `gid=${t.externalGid} · ${formatRegionLabel(t.regionCode)}`,
+    badge: t.priceDisplay || formatCents(t.priceAmountCents, t.priceCurrency),
+  };
+}
+
+function toGroupComboboxItem(g: MonitorGroup): ComboboxItem {
+  return {
+    id: g.id,
+    title: `${g.name} (gid=${g.externalGid})`,
+    subtitle: formatRegionLabel(g.regionCode),
+    badge: g.vendorSlug,
+  };
+}
+
+function formatDiscountValueInput(
+  discountType: PromoDiscountType | null | undefined,
+  discountValue: number | null | undefined,
+): string {
+  if (!discountType || discountValue === null || discountValue === undefined) {
+    return '';
+  }
+  if (discountType === PromoDiscountType.RATE) {
+    return formatRateBpsToZhe(discountValue);
+  }
+  if (discountType === PromoDiscountType.FIXED_AMOUNT) {
+    return (discountValue / 100).toFixed(2);
+  }
+  return '';
 }
 
 export function PromoManagerModal({
@@ -58,12 +101,182 @@ export function PromoManagerModal({
   const [groupId, setGroupId] = useState<string>(groups[0]?.id ?? '');
   const [targetId, setTargetId] = useState<string>(targets[0]?.id ?? '');
   const [code, setCode] = useState('');
+  const [discountType, setDiscountType] = useState<PromoDiscountType | ''>('');
+  const [discountValueInput, setDiscountValueInput] = useState('');
   const [discountLabel, setDiscountLabel] = useState('');
   const [notes, setNotes] = useState('');
   const [expiresAtInput, setExpiresAtInput] = useState('');
   const [enabled, setEnabled] = useState(true);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  const selectedTarget = useMemo(
+    () => targets.find((t) => t.id === targetId) ?? null,
+    [targets, targetId],
+  );
+  const selectedGroup = useMemo(
+    () => groups.find((g) => g.id === groupId) ?? null,
+    [groups, groupId],
+  );
+
+  const fetchTargetPage = useCallback(
+    async ({ q, offset, limit }: { q: string; offset: number; limit: number }) => {
+      const needle = q.trim().toLowerCase();
+      try {
+        const res = await api.listTargetsPage({ q: q || undefined, offset, limit });
+        const hasValidShape =
+          Array.isArray(res.items) &&
+          res.items.length <= limit &&
+          res.items.every(
+            (item) => typeof item?.id === 'string' && typeof item?.externalPid === 'string',
+          );
+        if (hasValidShape) {
+          return {
+            items: res.items.map(toTargetComboboxItem),
+            total: res.total,
+          };
+        }
+      } catch {
+        // Fallback to locally loaded targets list if backend pagination is unavailable
+      }
+      const localFiltered = targets.filter((t) => {
+        if (!needle) {
+          return true;
+        }
+        return [
+          t.name,
+          t.externalPid,
+          t.externalGid,
+          t.regionCode,
+          formatRegionLabel(t.regionCode),
+          t.vendorSlug,
+        ]
+          .join(' ')
+          .toLowerCase()
+          .includes(needle);
+      });
+      return {
+        items: localFiltered.slice(offset, offset + limit).map(toTargetComboboxItem),
+        total: localFiltered.length,
+      };
+    },
+    [api, targets],
+  );
+
+  const fetchGroupPage = useCallback(
+    async ({ q, offset, limit }: { q: string; offset: number; limit: number }) => {
+      const needle = q.trim().toLowerCase();
+      try {
+        const res = await api.listGroupsPage({ q: q || undefined, offset, limit });
+        const hasValidShape =
+          Array.isArray(res.items) &&
+          res.items.length <= limit &&
+          res.items.every(
+            (item) => typeof item?.id === 'string' && typeof item?.externalGid === 'string',
+          );
+        if (hasValidShape) {
+          return {
+            items: res.items.map(toGroupComboboxItem),
+            total: res.total,
+          };
+        }
+      } catch {
+        // Fallback to locally loaded groups list
+      }
+      const localFiltered = groups.filter((g) => {
+        if (!needle) {
+          return true;
+        }
+        return [
+          g.name,
+          g.externalGid,
+          g.regionCode,
+          formatRegionLabel(g.regionCode),
+          g.vendorSlug,
+        ]
+          .join(' ')
+          .toLowerCase()
+          .includes(needle);
+      });
+      return {
+        items: localFiltered.slice(offset, offset + limit).map(toGroupComboboxItem),
+        total: localFiltered.length,
+      };
+    },
+    [api, groups],
+  );
+
+  const parsedNumericDiscount = useMemo((): {
+    type: PromoDiscountType | null;
+    value: number | null;
+    error: string | null;
+    autoLabel: string | null;
+  } => {
+    if (discountType === '') {
+      return { type: null, value: null, error: null, autoLabel: null };
+    }
+    const raw = Number.parseFloat(discountValueInput.trim());
+    if (!Number.isFinite(raw)) {
+      return {
+        type: discountType,
+        value: null,
+        error:
+          discountType === PromoDiscountType.RATE
+            ? '请输入 0.1 ~ 9.9 之间的几折数值（如 4 或 8.5）'
+            : '请输入大于 0 的立减金额（如 2.00）',
+        autoLabel: null,
+      };
+    }
+
+    if (discountType === PromoDiscountType.RATE) {
+      const bps = Math.round(raw * 1000);
+      if (bps < MIN_PROMO_DISCOUNT_RATE_BPS || bps > MAX_PROMO_DISCOUNT_RATE_BPS) {
+        return {
+          type: discountType,
+          value: null,
+          error: '折扣几折必须在 0.1 ~ 9.9 之间（例如 4 折或 8.5 折）',
+          autoLabel: null,
+        };
+      }
+      return {
+        type: PromoDiscountType.RATE,
+        value: bps,
+        error: null,
+        autoLabel: formatPromoDiscountBadge(PromoDiscountType.RATE, bps),
+      };
+    }
+
+    const cents = Math.round(raw * 100);
+    if (cents <= 0) {
+      return {
+        type: discountType,
+        value: null,
+        error: '立减金额必须大于 0',
+        autoLabel: null,
+      };
+    }
+    return {
+      type: PromoDiscountType.FIXED_AMOUNT,
+      value: cents,
+      error: null,
+      autoLabel: formatPromoDiscountBadge(PromoDiscountType.FIXED_AMOUNT, cents),
+    };
+  }, [discountType, discountValueInput]);
+
+  const previewOriginalCents =
+    scopeType === PromoScopeType.TARGET && selectedTarget?.priceAmountCents != null
+      ? selectedTarget.priceAmountCents
+      : 1000;
+  const previewCurrency =
+    scopeType === PromoScopeType.TARGET && selectedTarget ? selectedTarget.priceCurrency : 'USD';
+  const previewDiscountedCents =
+    parsedNumericDiscount.type && parsedNumericDiscount.value !== null
+      ? computeDiscountedPriceCents(
+          previewOriginalCents,
+          parsedNumericDiscount.type,
+          parsedNumericDiscount.value,
+        )
+      : null;
 
   const resetForm = () => {
     setEditingId(null);
@@ -72,6 +285,8 @@ export function PromoManagerModal({
     setGroupId(groups[0]?.id ?? '');
     setTargetId(targets[0]?.id ?? '');
     setCode('');
+    setDiscountType('');
+    setDiscountValueInput('');
     setDiscountLabel('');
     setNotes('');
     setExpiresAtInput('');
@@ -86,6 +301,8 @@ export function PromoManagerModal({
     setGroupId(promo.groupId ?? groups[0]?.id ?? '');
     setTargetId(promo.targetId ?? targets[0]?.id ?? '');
     setCode(promo.code);
+    setDiscountType(promo.discountType ?? '');
+    setDiscountValueInput(formatDiscountValueInput(promo.discountType, promo.discountValue));
     setDiscountLabel(promo.discountLabel);
     setNotes(promo.notes ?? '');
     setExpiresAtInput(toDatetimeLocalValue(promo.expiresAt));
@@ -98,9 +315,20 @@ export function PromoManagerModal({
     setError(null);
 
     const trimmedCode = code.trim();
-    const trimmedDiscount = discountLabel.trim();
-    if (!trimmedCode || !trimmedDiscount) {
-      setError('优惠码与折扣说明不能为空');
+    if (!trimmedCode) {
+      setError('优惠码不能为空');
+      return;
+    }
+
+    if (parsedNumericDiscount.error) {
+      setError(parsedNumericDiscount.error);
+      return;
+    }
+
+    const effectiveDiscountLabel =
+      discountLabel.trim() || parsedNumericDiscount.autoLabel || '';
+    if (!effectiveDiscountLabel) {
+      setError('请填写折扣说明或设置折扣数值');
       return;
     }
 
@@ -117,13 +345,22 @@ export function PromoManagerModal({
     setSubmitting(true);
     try {
       if (editingId) {
+        const editingPromo = promos.find((p) => p.id === editingId) ?? null;
+        const hadNumericDiscount = Boolean(editingPromo?.discountType);
         const cmd: UpdatePromoCmd = {
           code: trimmedCode,
-          discountLabel: trimmedDiscount,
+          discountLabel: effectiveDiscountLabel,
           notes: notes.trim() ? notes.trim() : null,
           expiresAt: expiresAtIso,
           enabled,
         };
+        if (parsedNumericDiscount.type && parsedNumericDiscount.value !== null) {
+          cmd.discountType = parsedNumericDiscount.type;
+          cmd.discountValue = parsedNumericDiscount.value;
+        } else if (hadNumericDiscount) {
+          cmd.discountType = null;
+          cmd.discountValue = null;
+        }
         await api.updatePromo(editingId, cmd);
         onNotify('success', `已更新优惠码 ${trimmedCode}`);
       } else {
@@ -133,11 +370,15 @@ export function PromoManagerModal({
           groupId: scopeType === PromoScopeType.GROUP ? groupId || null : null,
           targetId: scopeType === PromoScopeType.TARGET ? targetId || null : null,
           code: trimmedCode,
-          discountLabel: trimmedDiscount,
+          discountLabel: effectiveDiscountLabel,
           notes: notes.trim() ? notes.trim() : null,
           expiresAt: expiresAtIso,
           enabled,
         };
+        if (parsedNumericDiscount.type && parsedNumericDiscount.value !== null) {
+          cmd.discountType = parsedNumericDiscount.type;
+          cmd.discountValue = parsedNumericDiscount.value;
+        }
         if (scopeType === PromoScopeType.GROUP && !cmd.groupId) {
           setError('请选择目标分组');
           setSubmitting(false);
@@ -285,39 +526,35 @@ export function PromoManagerModal({
                   </select>
                 </label>
               ) : scopeType === PromoScopeType.GROUP ? (
-                <label className="block space-y-1 text-xs">
-                  <span className="text-slate-300">目标分组</span>
-                  <select
-                    aria-label="选择分组"
-                    value={groupId}
+                <div className="space-y-1 text-xs">
+                  <span className="block text-slate-300">目标分组</span>
+                  <AsyncPaginatedCombobox
+                    label="分组"
+                    ariaLabel="选择分组"
+                    placeholder="请选择目标分组"
+                    searchPlaceholder="搜索分组名 / GID / 国家地区..."
+                    selectedId={groupId}
+                    selectedFallback={selectedGroup ? toGroupComboboxItem(selectedGroup) : null}
                     disabled={Boolean(editingId)}
-                    onChange={(e) => setGroupId(e.target.value)}
-                    className="w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-xs text-white disabled:opacity-60"
-                  >
-                    {groups.map((g) => (
-                      <option key={g.id} value={g.id}>
-                        {g.name} (gid={g.externalGid})
-                      </option>
-                    ))}
-                  </select>
-                </label>
+                    fetchPage={fetchGroupPage}
+                    onSelect={setGroupId}
+                  />
+                </div>
               ) : (
-                <label className="block space-y-1 text-xs">
-                  <span className="text-slate-300">目标套餐</span>
-                  <select
-                    aria-label="选择套餐"
-                    value={targetId}
+                <div className="space-y-1 text-xs">
+                  <span className="block text-slate-300">目标套餐</span>
+                  <AsyncPaginatedCombobox
+                    label="套餐"
+                    ariaLabel="选择套餐"
+                    placeholder="请选择目标套餐"
+                    searchPlaceholder="搜索套餐名 / PID / GID / 国家地区..."
+                    selectedId={targetId}
+                    selectedFallback={selectedTarget ? toTargetComboboxItem(selectedTarget) : null}
                     disabled={Boolean(editingId)}
-                    onChange={(e) => setTargetId(e.target.value)}
-                    className="w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-xs text-white disabled:opacity-60"
-                  >
-                    {targets.map((t) => (
-                      <option key={t.id} value={t.id}>
-                        {t.name} (pid={t.externalPid})
-                      </option>
-                    ))}
-                  </select>
-                </label>
+                    fetchPage={fetchTargetPage}
+                    onSelect={setTargetId}
+                  />
+                </div>
               )}
 
               <label className="block space-y-1 text-xs">
@@ -332,7 +569,75 @@ export function PromoManagerModal({
               </label>
 
               <label className="block space-y-1 text-xs">
-                <span className="text-slate-300">折扣说明</span>
+                <span className="text-slate-300">折扣类型</span>
+                <select
+                  aria-label="折扣类型"
+                  value={discountType}
+                  onChange={(e) => {
+                    const nextType = e.target.value as PromoDiscountType | '';
+                    setDiscountType(nextType);
+                    if (!nextType) {
+                      setDiscountValueInput('');
+                    }
+                  }}
+                  className="w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-xs text-white"
+                >
+                  <option value="">不设数值（仅文字说明）</option>
+                  <option value={PromoDiscountType.RATE}>按几折（例如 4 折 / 8.5 折）</option>
+                  <option value={PromoDiscountType.FIXED_AMOUNT}>立减固定金额（例如立减 $2.00）</option>
+                </select>
+              </label>
+
+              {discountType === PromoDiscountType.RATE ? (
+                <label className="block space-y-1 text-xs">
+                  <span className="text-slate-300">折扣几折 (0.1 ~ 9.9 折)</span>
+                  <input
+                    type="number"
+                    aria-label="折扣几折"
+                    step="0.1"
+                    min="0.1"
+                    max="9.9"
+                    value={discountValueInput}
+                    onChange={(e) => setDiscountValueInput(e.target.value)}
+                    placeholder="例如 4 或 8.5"
+                    className="w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 font-mono text-xs text-white"
+                  />
+                  {previewDiscountedCents !== null && parsedNumericDiscount.autoLabel ? (
+                    <span className="block text-[11px] text-emerald-300">
+                      {parsedNumericDiscount.autoLabel}：原价{' '}
+                      {formatCents(previewOriginalCents, previewCurrency)} → 折后{' '}
+                      {formatCents(previewDiscountedCents, previewCurrency)}
+                    </span>
+                  ) : null}
+                </label>
+              ) : discountType === PromoDiscountType.FIXED_AMOUNT ? (
+                <label className="block space-y-1 text-xs">
+                  <span className="text-slate-300">立减金额 ({previewCurrency})</span>
+                  <input
+                    type="number"
+                    aria-label="立减金额"
+                    step="0.01"
+                    min="0.01"
+                    value={discountValueInput}
+                    onChange={(e) => setDiscountValueInput(e.target.value)}
+                    placeholder="例如 2.00"
+                    className="w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 font-mono text-xs text-white"
+                  />
+                  {previewDiscountedCents !== null && parsedNumericDiscount.autoLabel ? (
+                    <span className="block text-[11px] text-emerald-300">
+                      {parsedNumericDiscount.autoLabel}：原价{' '}
+                      {formatCents(previewOriginalCents, previewCurrency)} → 折后{' '}
+                      {formatCents(previewDiscountedCents, previewCurrency)}
+                    </span>
+                  ) : null}
+                </label>
+              ) : null}
+
+              <label className="block space-y-1 text-xs">
+                <span className="text-slate-300">
+                  折扣说明
+                  {discountType ? '（可选，留空按上方数值自动生成）' : ''}
+                </span>
                 <input
                   type="text"
                   value={discountLabel}
@@ -398,6 +703,10 @@ export function PromoManagerModal({
               <div className="divide-y divide-slate-800 overflow-hidden rounded-xl border border-slate-800 bg-slate-950/40">
                 {promos.map((promo) => {
                   const active = isPromoActiveAt(promo.expiresAt, promo.enabled);
+                  const numericBadge = formatPromoDiscountBadge(
+                    promo.discountType,
+                    promo.discountValue,
+                  );
                   return (
                     <div
                       key={promo.id}
@@ -409,6 +718,11 @@ export function PromoManagerModal({
                             {getPromoScopeLabel(promo.scopeType)}
                           </span>
                           <code className="font-mono font-bold text-white">{promo.code}</code>
+                          {numericBadge ? (
+                            <span className="rounded bg-emerald-500/20 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-300">
+                              {numericBadge}
+                            </span>
+                          ) : null}
                           <span className="text-amber-300">{promo.discountLabel}</span>
                           <span
                             className={`rounded-full px-2 py-0.5 text-[10px] ${
