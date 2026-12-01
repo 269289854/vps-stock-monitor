@@ -9,7 +9,7 @@ import {
   getStockStatusMeta,
 } from '../utils/format';
 import { computeDiscountedPriceCents, resolveTargetPricing } from '../utils/promos';
-import { PriceStepChartSvg } from './PriceStepChartSvg';
+import { PriceHistoryChart } from './PriceHistoryChart';
 
 export interface TargetHistoryDrawerProps {
   target: TargetView;
@@ -244,7 +244,7 @@ export function TargetHistoryDrawer({
                 </div>
               </div>
 
-              <PriceStepChartSvg
+              <PriceHistoryChart
                 entries={history?.priceHistory ?? []}
                 currency={target.priceCurrency}
                 targetPriceCents={target.targetPriceCents}

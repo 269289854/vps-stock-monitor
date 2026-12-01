@@ -70,8 +70,8 @@ const GROUPS: MonitorGroup[] = [
   },
 ];
 
-describe('TargetHistoryDrawer & PriceStepChartSvg', () => {
-  it('renders native SVG step chart with min/max markers, hover tooltip, price table, and stock timeline tab', async () => {
+describe('TargetHistoryDrawer & PriceHistoryChart', () => {
+  it('renders ECharts SVG step chart, range switcher, price table, and stock timeline tab', async () => {
     const fetchMock = vi.fn(async () => {
       return new Response(
         JSON.stringify({
@@ -116,23 +116,25 @@ describe('TargetHistoryDrawer & PriceStepChartSvg', () => {
     render(<TargetHistoryDrawer target={TARGET} api={api} onClose={vi.fn()} />);
 
     await waitFor(() => {
-      expect(screen.getByTestId('price-step-path')).toBeInTheDocument();
+      const container = screen.getByTestId('echarts-price-chart');
+      expect(container.querySelector('svg')).not.toBeNull();
     });
 
-    expect(screen.getByTestId('chart-min-marker')).toHaveTextContent('最低');
-    expect(screen.getByTestId('chart-max-marker')).toHaveTextContent('最高');
-    expect(screen.getByTestId('target-price-ref-line')).toBeInTheDocument();
+    expect(screen.getByText('区间最低:')).toBeInTheDocument();
+    expect(screen.getByText('区间最高:')).toBeInTheDocument();
 
-    // Hover point 1 ($7.98 USD)
-    fireEvent.mouseEnter(screen.getByTestId('chart-point-1'));
-    expect(screen.getByTestId('chart-hover-tooltip')).toHaveTextContent('$7.98 USD');
+    // Time range filter toggles cleanly
+    const btn7d = screen.getByRole('button', { name: '近7天' });
+    fireEvent.click(btn7d);
+    expect(btn7d).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.getByTestId('echarts-price-chart').querySelector('svg')).not.toBeNull();
 
     // Switch to Stock Timeline tab
     fireEvent.click(screen.getByRole('tab', { name: /库存时间线/ }));
     expect(screen.getByText(/Restocked in batch/)).toBeInTheDocument();
   });
 
-  it('renders dual-line original/discounted chart, discounted lowest KPI, and price composition breakdown when a numeric promo applies', async () => {
+  it('renders ECharts dual-series price composition chart, discounted lowest KPI, and breakdown table when numeric promo applies', async () => {
     const numericPromo: PromoCode = {
       id: 'pr-rate-4',
       scopeType: PromoScopeType.VENDOR,
@@ -192,22 +194,14 @@ describe('TargetHistoryDrawer & PriceStepChartSvg', () => {
     );
 
     await waitFor(() => {
-      expect(screen.getByTestId('price-step-path')).toBeInTheDocument();
-      expect(screen.getByTestId('original-price-step-path')).toBeInTheDocument();
+      const container = screen.getByTestId('echarts-price-chart');
+      expect(container.querySelector('svg')).not.toBeNull();
     });
 
     // $7.98 * 0.4 = $3.19
     expect(screen.getByTestId('drawer-current-price')).toHaveTextContent('$3.19');
     expect(screen.getByTestId('drawer-lowest-price')).toHaveTextContent('$3.19');
-
-    // Hover point 1 -> price composition tooltip (原价 $7.98 · 4折 (CSTOU4) → 折后 $3.19 (省 $4.79))
-    fireEvent.mouseEnter(screen.getByTestId('chart-point-1'));
-    const tooltip = screen.getByTestId('chart-hover-tooltip');
-    expect(tooltip).toHaveTextContent('原价 $7.98');
-    expect(tooltip).toHaveTextContent('4折');
-    expect(tooltip).toHaveTextContent('CSTOU4');
-    expect(tooltip).toHaveTextContent('折后 $3.19');
-    expect(tooltip).toHaveTextContent('省 $4.79');
+    expect(screen.getByText('折后最低:')).toBeInTheDocument();
 
     // Breakdown table columns: 原价, 优惠折扣, 折后价
     expect(screen.getByRole('columnheader', { name: '原价' })).toBeInTheDocument();
